@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from racing.physics import CarParams, make_controls, make_state, step_n
+from racing.physics import CarParams, make_state, step_n
 from racing.physics import state as st
 from racing.track import (
     crossings,
-    heading_error,
     lap_table,
     off_track,
     pose_at,
@@ -18,14 +17,12 @@ from racing.track import (
     stadium,
     wheels_on_track,
 )
-from tests.physics.helpers import SpeedPI
+from tests.helpers import LaneKeeper
 
 K = 30
 DT = 1e-3
 DT_AGENT = K * DT
 V_TARGET = 25.0
-K_E = 0.06       # rad of steer per m of lateral offset
-K_PSI = 0.6      # rad of steer per rad of heading error
 
 
 def test_two_laps_on_stadium():
@@ -39,18 +36,14 @@ def test_two_laps_on_stadium():
     s_track = proj.s
     progress = np.zeros(1)
     h = np.zeros(1)
-    speed = SpeedPI(V_TARGET)
+    keeper = LaneKeeper(track, p, V_TARGET)
 
     # the car starts standing on the start line: lap 0 begins at t = 0
     laps_l, bnd_l, time_l = [0], [0], [0.0]
     t = 0.0
     n_steps = 0
     while progress[0] < 2.0 * track.L + 5.0:
-        dpsi = heading_error(proj, s[:, st.PSI])
-        kappa = track.kappa[proj.seg]
-        steer = p.L * kappa - K_E * proj.e_lat - K_PSI * dpsi
-        thr, brk = speed(s, DT_AGENT)
-        c = make_controls(1, throttle=thr, brake=brk, steer=float(steer[0]))
+        c = keeper(s, DT_AGENT, proj=proj)
 
         v_old = float(np.hypot(s[0, st.VX], s[0, st.VY]))
         s = step_n(s, c, p, DT, K)
