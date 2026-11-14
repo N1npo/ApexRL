@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Окружение
+.venv/
+venv/
+.env
+
+# Тесты и инструменты
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Артефакты обучения (этап add-training)
+runs/
+checkpoints/
+*.tfevents.*
+
+# IDE и ОС
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Локальные настройки Claude Code
+.claude/settings.local.json
