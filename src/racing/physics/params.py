@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, fields
+from functools import cached_property
 
 import numpy as np
 
@@ -142,36 +143,131 @@ class CarParams:
         """CG to rear axle, m."""
         return self.front_weight_frac * self.L
 
-    @property
+    # Derived values are computed once per object (functools.cached_property writes
+    # into the instance __dict__, bypassing the frozen __setattr__). They depend only
+    # on the fields, so __eq__/__hash__ (fields only), dataclasses.replace (new object,
+    # empty cache) and pickle (carries __dict__) stay correct. Arrays are read-only:
+    # an in-place write would otherwise corrupt every later step.
+    @cached_property
     def wheel_x(self) -> np.ndarray:
-        return np.array([self.a, self.a, -self.b, -self.b])
+        return _read_only([self.a, self.a, -self.b, -self.b])
 
-    @property
+    @cached_property
     def wheel_y(self) -> np.ndarray:
-        return np.array([self.t_f / 2, -self.t_f / 2, self.t_r / 2, -self.t_r / 2])
+        return _read_only([self.t_f / 2, -self.t_f / 2, self.t_r / 2, -self.t_r / 2])
 
-    @property
+    @cached_property
     def wheel_radius(self) -> np.ndarray:
-        return np.array([self.R_f, self.R_f, self.R_r, self.R_r])
+        return _read_only([self.R_f, self.R_f, self.R_r, self.R_r])
 
-    @property
+    @cached_property
     def wheel_inertia(self) -> np.ndarray:
         """Wheel inertia incl. reduced drivetrain inertia on the rear wheels."""
         ir = self.I_w_r + self.drivetrain_inertia_rear / 2.0
-        return np.array([self.I_w_f, self.I_w_f, ir, ir])
+        return _read_only([self.I_w_f, self.I_w_f, ir, ir])
 
     # --- derived tire coefficients (E = 0 peak position: tan(pi/(2C))/B) ---
-    @property
+    @cached_property
     def Bx(self) -> float:
         return math.tan(math.pi / (2.0 * self.Cx)) / self.kappa_peak
 
-    @property
+    @cached_property
     def By(self) -> float:
         return math.tan(math.pi / (2.0 * self.Cy)) / self.alpha_peak
 
-    @property
+    @cached_property
+    def Bx_kappa_peak(self) -> float:
+        """Bx*kappa_peak: MF argument per unit of normalized slip (combined slip)."""
+        return self.Bx * self.kappa_peak
+
+    @cached_property
+    def By_alpha_peak(self) -> float:
+        """By*alpha_peak, as Bx_kappa_peak."""
+        return self.By * self.alpha_peak
+
+    @cached_property
     def fz_static(self) -> np.ndarray:
         """Static wheel loads [FL, FR, RL, RR], N."""
         f = self.m * self.g * self.b / self.L / 2.0
         r = self.m * self.g * self.a / self.L / 2.0
-        return np.array([f, f, r, r])
+        return _read_only([f, f, r, r])
+
+
+    # --- derived scalar coefficients of the hot path (state-independent) ---
+    @cached_property
+    def downforce_axle_half_f(self) -> float:
+        """Per-wheel front downforce / v^2: 0.5*rho*ClA * aero_balance_front / 2."""
+        return 0.5 * self.rho * self.ClA * self.aero_balance_front / 2.0
+
+    @cached_property
+    def downforce_axle_half_r(self) -> float:
+        """Per-wheel rear downforce / v^2: 0.5*rho*ClA * (1 - aero_balance_front) / 2."""
+        return 0.5 * self.rho * self.ClA * (1.0 - self.aero_balance_front) / 2.0
+
+    @cached_property
+    def load_transfer_long(self) -> float:
+        """Per-wheel longitudinal transfer / ax: m*h_cg/L/2."""
+        return self.m * self.h_cg / self.L / 2.0
+
+    @cached_property
+    def load_transfer_lat_f(self) -> float:
+        """Per-wheel front lateral transfer / ay: roll_front * m*h_cg/t_f."""
+        return self.roll_stiffness_front_frac * self.m * self.h_cg / self.t_f
+
+    @cached_property
+    def load_transfer_lat_r(self) -> float:
+        """Per-wheel rear lateral transfer / ay: (1 - roll_front) * m*h_cg/t_r."""
+        return (1.0 - self.roll_stiffness_front_frac) * self.m * self.h_cg / self.t_r
+
+    # Per-wheel shares of the total torque (open differentials: half per wheel on an axle)
+    @cached_property
+    def drive_share(self) -> np.ndarray:
+        """[0.5*split_f, 0.5*split_f, 0.5*(1 - split_f), 0.5*(1 - split_f)]."""
+        f, r = 0.5 * self.drive_split_front, 0.5 * (1.0 - self.drive_split_front)
+        return _read_only([f, f, r, r])
+
+    @cached_property
+    def brake_share(self) -> np.ndarray:
+        """[0.5*bias_f, 0.5*bias_f, 0.5*(1 - bias_f), 0.5*(1 - bias_f)]."""
+        f, r = 0.5 * self.brake_bias_front, 0.5 * (1.0 - self.brake_bias_front)
+        return _read_only([f, f, r, r])
+
+    # Per-wheel [FL, FR, RL, RR] coefficients of wheel_loads:
+    # Fz = fz_static + v^2*load_coef_v2 + ax_f*load_coef_ax + ay_f*load_coef_ay
+    @cached_property
+    def load_coef_v2(self) -> np.ndarray:
+        f, r = self.downforce_axle_half_f, self.downforce_axle_half_r
+        return _read_only([f, f, r, r])
+
+    @cached_property
+    def load_coef_ax(self) -> np.ndarray:
+        d = self.load_transfer_long
+        return _read_only([-d, -d, d, d])
+
+    @cached_property
+    def load_coef_ay(self) -> np.ndarray:
+        f, r = self.load_transfer_lat_f, self.load_transfer_lat_r
+        return _read_only([-f, f, -r, r])
+
+    # Peak force D = mu0*(1 + pD2*(Fz - Fz0)/Fz0)*Fz = Fz*(D_a + D_b*Fz) with
+    # D_a = mu0*(1 - pD2), D_b = mu0*pD2/Fz0.
+    @cached_property
+    def peak_x_a(self) -> float:
+        return self.mu_x0 * (1.0 - self.pDx2)
+
+    @cached_property
+    def peak_x_b(self) -> float:
+        return self.mu_x0 * self.pDx2 / self.Fz0
+
+    @cached_property
+    def peak_y_a(self) -> float:
+        return self.mu_y0 * (1.0 - self.pDy2)
+
+    @cached_property
+    def peak_y_b(self) -> float:
+        return self.mu_y0 * self.pDy2 / self.Fz0
+
+def _read_only(values: list[float]) -> np.ndarray:
+    arr = np.array(values, dtype=np.float64)
+    arr.flags.writeable = False
+    return arr

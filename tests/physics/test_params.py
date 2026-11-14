@@ -1,6 +1,8 @@
 import dataclasses
 import math
+import pickle
 
+import numpy as np
 import pytest
 
 from racing.physics.params import CarParams
@@ -71,3 +73,52 @@ def test_frozen():
     p = CarParams()
     with pytest.raises(dataclasses.FrozenInstanceError):
         p.m = 1000.0
+
+
+# ---------- optimize-physics-overhead D1: cached derived parameters ----------
+
+ARRAY_PROPS = ("wheel_x", "wheel_y", "wheel_radius", "wheel_inertia", "fz_static")
+
+
+@pytest.mark.parametrize("name", ARRAY_PROPS + ("Bx", "By"))
+def test_derived_cached(name):
+    p = CarParams()
+    assert getattr(p, name) is getattr(p, name)
+
+
+@pytest.mark.parametrize("name", ARRAY_PROPS)
+def test_derived_arrays_read_only(name):
+    p = CarParams()
+    arr = getattr(p, name)
+    before = arr.copy()
+    with pytest.raises(ValueError):
+        arr[0] = 1.0
+    assert np.array_equal(getattr(p, name), before)
+
+
+def test_replace_gets_fresh_derived():
+    p = CarParams()
+    _ = p.wheel_radius, p.Bx
+    q = dataclasses.replace(p, R_f=0.30, Cx=1.5)
+    assert q.wheel_radius[0] == 0.30
+    assert p.wheel_radius[0] == pytest.approx(0.340)
+    assert q.Bx == pytest.approx(math.tan(math.pi / (2 * 1.5)) / q.kappa_peak)
+
+
+def test_pickle_roundtrip_keeps_derived():
+    p = CarParams(m=1250.0)
+    _ = p.fz_static  # populate the cache before pickling
+    q = pickle.loads(pickle.dumps(p))
+    assert q == p
+    for name in ARRAY_PROPS:
+        assert np.array_equal(getattr(q, name), getattr(p, name)), name
+    assert q.Bx == p.Bx and q.By == p.By
+
+
+def test_eq_and_hash_unaffected_by_cache():
+    p, q = CarParams(), CarParams()
+    _ = p.wheel_x, p.fz_static, p.Bx
+    assert p == q
+    assert hash(p) == hash(q)
+    assert p != CarParams(m=1000.0)
+    assert len({p, q}) == 1

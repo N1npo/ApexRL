@@ -22,20 +22,12 @@ def wheel_loads(state: np.ndarray, p: CarParams) -> np.ndarray:
     """
     vx, vy = state[:, st.VX], state[:, st.VY]
     ax, ay = state[:, st.AX_F], state[:, st.AY_F]
-    fz_stat = p.fz_static
-
-    f_aero = 0.5 * p.rho * p.ClA * (vx * vx + vy * vy)
-    aero_f = p.aero_balance_front * f_aero / 2.0
-    aero_r = (1.0 - p.aero_balance_front) * f_aero / 2.0
-    d_long = p.m * ax * p.h_cg / p.L / 2.0
-    d_lat_f = p.roll_stiffness_front_frac * p.m * ay * p.h_cg / p.t_f
-    d_lat_r = (1.0 - p.roll_stiffness_front_frac) * p.m * ay * p.h_cg / p.t_r
-
-    fz = np.empty((state.shape[0], 4))
-    fz[:, 0] = fz_stat[0] + aero_f - d_long - d_lat_f
-    fz[:, 1] = fz_stat[1] + aero_f - d_long + d_lat_f
-    fz[:, 2] = fz_stat[2] + aero_r + d_long - d_lat_r
-    fz[:, 3] = fz_stat[3] + aero_r + d_long + d_lat_r
+    # Per wheel: static + downforce 0.5*rho*ClA*v^2 * axle share / 2
+    # -/+ longitudinal transfer m*ax*h_cg/L/2 -/+ lateral transfer roll_axle*m*ay*h_cg/t_axle,
+    # with the parameter products precomputed in CarParams (load_coef_*).
+    v2 = vx * vx + vy * vy
+    fz = (p.fz_static + v2[:, None] * p.load_coef_v2
+          + ax[:, None] * p.load_coef_ax + ay[:, None] * p.load_coef_ay)
     return np.maximum(fz, 0.0)
 
 
