@@ -1,0 +1,113 @@
+"""Benchmark of frame drawing on the technical track at 1600 x 900 (design D14 of add-render).
+
+200 cameras along the track in both camera modes (north up, heading up), each following a
+car at 40 m/s on the centerline (converged camera). Per mode: mean and 95th percentile of
+draw_frame + draw_hud, and of a full frame = advance(k = 17) + draw_frame + draw_hud.
+The target is draw_frame + draw_hud <= 6 ms on average. Drawing goes to an in-memory
+surface (SDL dummy driver), without display.flip.
+
+Run from the repository root:  python scripts\\bench_render.py
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
+import numpy as np  # noqa: E402
+import pygame  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from racing.physics import CarParams, make_controls  # noqa: E402
+from racing.render.camera import HEADING_UP, NORTH_UP, Camera, follow  # noqa: E402
+from racing.render.config import RenderConfig  # noqa: E402
+from racing.render.draw import TrackArt, draw_frame  # noqa: E402
+from racing.render.hud import TextCache, draw_hud, hud_model  # noqa: E402
+from racing.sim import advance, make_session  # noqa: E402
+from racing.track import technical  # noqa: E402
+
+W, H = 1600, 900
+N_CAMERAS = 200
+SPEED = 40.0      # m/s
+K = 17            # physics steps per frame at 60 FPS
+UI_SCALE = 1.25
+
+
+def stats(ms: list[float]) -> tuple[float, float]:
+    a = np.asarray(ms)
+    return float(a.mean()), float(np.percentile(a, 95))
+
+
+def main() -> None:
+    pygame.init()
+    cfg = RenderConfig()
+    p = CarParams()
+    track = technical()
+    t0 = time.perf_counter()
+    art = TrackArt(track, cfg)
+    t_art = (time.perf_counter() - t0) * 1e3
+    surf = pygame.Surface((W, H))
+    cache = TextCache(cfg.hud_cache_size)
+    controls = make_controls(1, throttle=0.5)
+    s_all = np.arange(N_CAMERAS) * track.L / N_CAMERAS
+
+    print(f"technical track, {W} x {H}, {N_CAMERAS} cameras per mode, car at {SPEED:g} m/s")
+    print(f"TrackArt build: {t_art:.1f} ms ({len(art.poly)} chunks)\n")
+    print(f"{'mode':<12}{'draw mean':>11}{'draw p95':>10}{'frame mean':>12}{'frame p95':>11}{'chunks':>8}")
+    for mode in (NORTH_UP, HEADING_UP):
+        draw_ms, frame_ms, chunks = [], [], []
+        for i, s in enumerate(s_all):
+            sess = make_session(track, p, s, 0.0, 0.0, SPEED)
+            sess = replace(sess, steps=np.array([1000 * i + 12345]))          # changing lap time text
+            cam = follow(Camera(0.0, 0.0, 0.0, 1.0, W, H, mode=mode), sess.state[0], cfg, 1e3)
+            chunks.append(art.visible_chunks(cam).size)
+            model = hud_model(track, sess, 0, 0.1, 0.5, 0.0, True, 60.0, 1.0, False)
+            draw_frame(surf, art, sess, cam, params=p)                         # warm caches
+            t0 = time.perf_counter()
+            draw_frame(surf, art, sess, cam, params=p)
+            draw_hud(surf, model, UI_SCALE, cfg, cache)
+            draw_ms.append((time.perf_counter() - t0) * 1e3)
+
+            t0 = time.perf_counter()
+            sess2, _ = advance(track, p, sess, controls, K)
+            model = hud_model(track, sess2, 0, 0.1, 0.5, 0.0, True, 60.0, 1.0, False)
+            draw_frame(surf, art, sess2, cam, params=p)
+            draw_hud(surf, model, UI_SCALE, cfg, cache)
+            frame_ms.append((time.perf_counter() - t0) * 1e3)
+        dm, dp = stats(draw_ms)
+        fm, fp = stats(frame_ms)
+        print(f"{mode:<12}{dm:>9.2f}ms{dp:>8.2f}ms{fm:>10.2f}ms{fp:>9.2f}ms{np.mean(chunks):>8.1f}")
+
+    # breakdown of the drawing in one typical frame
+    sess = make_session(track, p, 500.0, 0.0, 0.0, SPEED)
+    cam = follow(Camera(0.0, 0.0, 0.0, 1.0, W, H), sess.state[0], cfg, 1e3)
+    model = hud_model(track, sess, 0, 0.1, 0.5, 0.0, True, 60.0, 1.0, False)
+    from racing.render.draw import draw_cars, draw_minimap, draw_track
+
+    parts = {
+        "fill": lambda: surf.fill(cfg.background),
+        "track": lambda: draw_track(surf, art, cam),
+        "cars": lambda: draw_cars(surf, cam, sess.state, p, cfg),
+        "minimap": lambda: draw_minimap(surf, art, sess.state),
+        "hud": lambda: draw_hud(surf, model, UI_SCALE, cfg, cache),
+    }
+    print("\nbreakdown (s = 500 m, north up, mean of 200):")
+    for name, fn in parts.items():
+        fn()
+        t0 = time.perf_counter()
+        for _ in range(200):
+            fn()
+        print(f"  {name:<8}{(time.perf_counter() - t0) / 200 * 1e3:>7.3f} ms")
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()

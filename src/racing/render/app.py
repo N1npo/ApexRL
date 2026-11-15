@@ -1,0 +1,166 @@
+"""Manual driving loop (design D10 of add-render).
+
+Frame order: events -> command and actions -> session actions (recover, restart) ->
+steering assist (speed at the start of the frame) -> advance(k) if k > 0 -> camera
+following -> draw_frame and draw_hud -> present -> frame cap.
+
+Wall clock, input source, surface, ``present`` and the frame cap are injected, so tests run
+hundreds of frames without a window, hardware or real waiting.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections.abc import Callable
+from typing import Protocol
+
+import numpy as np
+
+from racing.physics import CarParams, make_controls
+from racing.physics import state as st
+from racing.sim import Session, advance, make_session, recover, restart
+from racing.track import Track
+
+from .camera import Camera, follow, toggle_mode, zoom
+from .clock import FrameClock, RtMeter
+from .config import DriveConfig, RenderConfig
+from .controls import rate_limit, steer_angle
+from .devices import Action, Command
+from .draw import TrackArt, draw_frame
+from .hud import HudModel, TextCache, draw_hud, hud_model
+
+CAR = 0                                    # the car driven by the human
+
+
+class InputSource(Protocol):
+    def poll(self) -> list[Action]: ...
+    def command(self, dt: float) -> Command: ...
+
+
+class ManualDriving:
+    """Real-time manual driving of car 0 of a session on ``surface``."""
+
+    def __init__(
+        self,
+        track: Track,
+        params: CarParams,
+        surface,
+        inputs: InputSource,
+        *,
+        session: Session | None = None,
+        wall_clock: Callable[[], float] = time.perf_counter,
+        present: Callable[[], None] | None = None,
+        limit: Callable[[], None] | None = None,
+        render_cfg: RenderConfig | None = None,
+        drive_cfg: DriveConfig | None = None,
+        ui_scale: float = 1.0,
+        assist: bool = True,
+    ) -> None:
+        self.track, self.params, self.surface, self.inputs = track, params, surface, inputs
+        self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
+        self.dcfg = drive_cfg if drive_cfg is not None else DriveConfig()
+        self.session = session if session is not None else make_session(track, params, 0.0, 0.0, 0.0, 0.0)
+        self.art = TrackArt(track, self.rcfg)
+        self.text_cache = TextCache(self.rcfg.hud_cache_size)
+        W, H = surface.get_size()
+        car = self.session.state[CAR]
+        self.camera = follow(Camera(float(car[st.X]), float(car[st.Y]), 0.0, 1.0, W, H), car, self.rcfg, math.inf)
+        self.clock = FrameClock(self.session.dt, self.dcfg.k_max)
+        self.rt = RtMeter(self.dcfg.rt_window)
+        self.wall_clock = wall_clock
+        self.present = present
+        self.limit = limit
+        self.ui_scale = ui_scale
+        self.assist = assist
+        self.paused = False
+        self.gear_pending = False
+        self.u = 0.0                       # steering position after the rate limit
+        self.delta = 0.0                   # front wheel angle of the last frame, rad
+        self.fps = float(self.dcfg.fps)
+        self.last_k = 0
+        self.frames = 0
+        self.hud: HudModel | None = None
+        self._last = wall_clock()
+
+    # --- actions ---
+    def _apply(self, action: Action) -> None:
+        mask = np.zeros(self.session.n, dtype=bool)
+        mask[CAR] = True
+        if action == Action.GEAR:
+            self.gear_pending = True
+        elif action == Action.RECOVER:
+            self.session = recover(self.track, self.params, self.session, mask)
+            self.u = 0.0
+        elif action == Action.RESTART:
+            self.session = restart(self.track, self.params, self.session, mask)
+            self.u = 0.0
+        elif action == Action.PAUSE:
+            self.paused = not self.paused
+        elif action == Action.PAUSE_ON:
+            self.paused = True
+        elif action == Action.ZOOM_IN:
+            self.camera = zoom(self.camera, +1, self.rcfg)
+        elif action == Action.ZOOM_OUT:
+            self.camera = zoom(self.camera, -1, self.rcfg)
+        elif action == Action.CAMERA:
+            self.camera = toggle_mode(self.camera)
+        elif action == Action.ASSIST:
+            self.assist = not self.assist
+
+    # --- loop ---
+    def frame(self) -> bool:
+        """One frame; False when the user asked to quit."""
+        now = self.wall_clock()
+        wall_dt = max(now - self._last, 0.0)
+        self._last = now
+
+        for action in self.inputs.poll():
+            if action == Action.QUIT:
+                return False
+            self._apply(action)
+
+        k = self.clock.tick(wall_dt, self.paused)
+        dt_sim = k * self.session.dt
+        cmd = self.inputs.command(dt_sim)
+        car = self.session.state[CAR]
+        v = math.hypot(car[st.VX], car[st.VY])
+        self.u = rate_limit(self.u, cmd.x_target, dt_sim, self.dcfg.steer_rate)
+        self.delta = steer_angle(self.u, v, self.params, self.assist, self.dcfg)
+
+        if k > 0:
+            controls = make_controls(self.session.n)
+            controls[CAR] = (
+                cmd.throttle, cmd.brake, self.delta, -car[st.GEAR] if self.gear_pending else 0.0,
+            )
+            self.session, _ = advance(self.track, self.params, self.session, controls, k)
+            self.gear_pending = False
+        if not self.paused:
+            self.rt.add(dt_sim, wall_dt)
+        if wall_dt > 0.0:
+            a = 1.0 - math.exp(-wall_dt / self.dcfg.fps_tau)
+            self.fps += a * (1.0 / wall_dt - self.fps)
+        self.last_k = k
+
+        self.camera = follow(self.camera, self.session.state[CAR], self.rcfg, wall_dt)
+        steer = np.zeros(self.session.n)
+        steer[CAR] = self.delta
+        draw_frame(self.surface, self.art, self.session, self.camera, steer, params=self.params)
+        self.hud = hud_model(
+            self.track, self.session, CAR, self.u, cmd.throttle, cmd.brake,
+            self.assist, self.fps, self.rt.ratio(), self.paused,
+        )
+        draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
+        if self.present is not None:
+            self.present()
+        if self.limit is not None:
+            self.limit()
+        self.frames += 1
+        return True
+
+    def run(self, max_frames: int | None = None) -> int:
+        """Run frames until quit or ``max_frames``; returns the number of frames drawn."""
+        while max_frames is None or self.frames < max_frames:
+            if not self.frame():
+                break
+        return self.frames

@@ -1,0 +1,168 @@
+"""Manual-driving loop with injected clock, input and in-memory surface (spec manual-driving, design D10)."""
+
+from dataclasses import replace
+
+import numpy as np
+import pygame
+import pytest
+
+from racing.physics import CarParams
+from racing.physics import state as st
+from racing.render.app import ManualDriving
+from racing.render.config import DriveConfig
+from racing.render.controls import delta_cap
+from racing.render.devices import Action, Command
+from racing.sim import make_session
+from racing.track import project, technical
+
+P = CarParams()
+DCFG = DriveConfig()
+
+
+@pytest.fixture(scope="module")
+def track():
+    return technical()
+
+
+class FakeClock:
+    """Exactly 1/60 s per call."""
+
+    def __init__(self):
+        self.n = 0
+
+    def __call__(self):
+        t = self.n / 60.0
+        self.n += 1
+        return t
+
+
+class Script:
+    """Input source: a constant command and actions queued for given frames."""
+
+    def __init__(self, throttle=0.0, brake=0.0, x=0.0):
+        self.cmd = Command(throttle, brake, x)
+        self.queue: list[list[Action]] = []
+
+    def press(self, *actions):
+        self.queue.append(list(actions))
+
+    def poll(self):
+        return self.queue.pop(0) if self.queue else []
+
+    def command(self, dt):
+        return self.cmd
+
+
+def _app(track, inputs, session=None):
+    surf = pygame.Surface((320, 240))
+    return ManualDriving(track, P, surf, inputs, session=session, wall_clock=FakeClock(), drive_cfg=DCFG)
+
+
+def test_full_throttle_two_seconds(track):
+    app = _app(track, Script(throttle=1.0))
+    for _ in range(120):
+        assert app.frame()
+    assert app.session.time[0] == pytest.approx(2.0, abs=1e-3)
+    assert app.session.progress[0] > 5.0 and app.session.state[0, st.VX] > 5.0
+    assert app.frames == 120
+
+
+def test_gear_change_only_at_standstill(track):
+    inp = Script()
+    app = _app(track, inp)
+    app.frame()
+    inp.press(Action.GEAR)
+    app.frame()
+    assert app.session.state[0, st.GEAR] == -1.0
+    inp.press(Action.GEAR)
+    app.frame()
+    assert app.session.state[0, st.GEAR] == 1.0
+
+    inp = Script()
+    app = _app(track, inp, make_session(track, P, 0.0, 0.0, 0.0, 20.0))
+    inp.press(Action.GEAR)
+    app.frame()
+    app.frame()
+    assert app.session.state[0, st.GEAR] == 1.0
+
+
+def test_recover_and_restart(track):
+    inp = Script(throttle=1.0, x=0.3)
+    sess = replace(make_session(track, P, 0.0, 0.0, 0.0, 0.0), best_lap=np.array([75.0]))
+    app = _app(track, inp, sess)
+    for _ in range(90):
+        app.frame()
+    proj = project(track, app.session.state[:, st.X], app.session.state[:, st.Y])
+    assert abs(proj.e_lat[0]) > 0.5                                      # steered off the centerline
+    inp.cmd = Command(0.0, 0.0, 0.0)
+    inp.press(Action.RECOVER)
+    app.frame()
+    s = app.session
+    proj = project(track, s.state[:, st.X], s.state[:, st.Y])
+    assert abs(proj.e_lat[0]) < 0.01 and abs(s.state[0, st.VX]) < 0.05
+    assert not s.valid[0]
+    t_before = s.time[0]
+    inp.press(Action.RESTART)
+    app.frame()
+    s = app.session
+    assert t_before > 1.0
+    assert s.steps[0] == app.last_k                                      # time restarted from 0 this frame
+    assert s.best_lap[0] == 75.0 and s.valid[0] and s.timed[0]
+    assert abs(s.state[0, st.X]) < 0.01 and abs(s.state[0, st.Y]) < 0.01
+
+
+def test_pause(track):
+    inp = Script(throttle=1.0)
+    app = _app(track, inp)
+    for _ in range(10):
+        app.frame()
+    inp.press(Action.PAUSE)
+    app.frame()
+    t0, f0 = app.session.time[0], app.frames
+    for _ in range(180):
+        app.frame()
+    assert app.session.time[0] == t0
+    assert app.frames == f0 + 180 and "PAUSED" in app.hud.flags
+    inp.press(Action.PAUSE)
+    app.frame()
+    assert 0 < app.last_k <= 17
+    assert app.session.time[0] > t0 and "PAUSED" not in app.hud.flags
+    inp.press(Action.PAUSE_ON)
+    app.frame()
+    inp.press(Action.PAUSE_ON)
+    app.frame()
+    assert app.paused                                                    # PAUSE_ON never resumes
+
+
+def test_assist_toggle(track):
+    inp = Script(x=1.0)
+    app = _app(track, inp, make_session(track, P, 0.0, 0.0, 0.0, 50.0))
+    for _ in range(25):                                                  # u reaches 1 in 1/3 s
+        app.frame()
+    v = float(np.hypot(app.session.state[0, st.VX], app.session.state[0, st.VY]))
+    assert app.u == 1.0
+    assert app.delta == pytest.approx(delta_cap(v, P, DCFG), abs=0.01) and app.delta < 0.2
+    inp.press(Action.ASSIST)
+    app.frame()
+    assert app.delta == pytest.approx(P.delta_max)
+    assert app.hud.assist == "ASSIST OFF"
+
+
+def test_zoom_and_camera_actions(track):
+    inp = Script()
+    app = _app(track, inp)
+    app.frame()
+    z = app.camera.zoom
+    inp.press(Action.ZOOM_IN, Action.CAMERA)
+    app.frame()
+    assert app.camera.zoom == pytest.approx(z * 1.25) and app.camera.mode == "heading"
+
+
+def test_quit(track):
+    inp = Script()
+    app = _app(track, inp)
+    inp.press(Action.QUIT)
+    assert app.frame() is False
+    inp2 = Script()
+    app2 = _app(track, inp2)
+    assert app2.run(max_frames=5) == 5

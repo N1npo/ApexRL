@@ -1,0 +1,262 @@
+"""Drawing of a race session on any pygame Surface (design D3-D5, D7 of add-render).
+
+Drawing owns neither a loop nor time: :func:`draw_frame` paints one frame from a session
+and a camera. The same code serves the manual-driving window and, later, the
+environment's ``rgb_array``.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import pygame
+
+from racing.physics import CarParams
+from racing.physics import state as st
+from racing.sim import Session
+from racing.track import Track, edges, pose_at
+
+from .camera import Camera, world_to_screen
+from .config import Color, RenderConfig
+
+
+# --------------------------------------------------------------------------- track art
+@dataclass(frozen=True)
+class Minimap:
+    """Cached minimap of one screen size: surface, screen rect (left, top, w, h) and transform."""
+
+    surface: pygame.Surface
+    rect: tuple[int, int, int, int]
+    x0: float      # world x mapped to the local pixel ox
+    y0: float      # world y mapped to the local pixel oy
+    k: float       # px per m
+    ox: float
+    oy: float
+
+    def to_screen(self, x, y):
+        """Screen pixels of world points on the minimap."""
+        lx = self.ox + (np.asarray(x) - self.x0) * self.k
+        ly = self.oy - (np.asarray(y) - self.y0) * self.k
+        return self.rect[0] + lx, self.rect[1] + ly
+
+
+class TrackArt:
+    """Pre-computed drawing data of one track (design D3).
+
+    The edges are cut into chunks of ``chunk_segments`` segments overlapping by one
+    segment; each chunk keeps its asphalt polygon ``left ++ reverse(right)`` and its
+    bounding box. The start line and minisector boundaries are cross segments from
+    ``pose_at(s, -w_right)`` to ``pose_at(s, +w_left)``.
+    """
+
+    def __init__(self, track: Track, cfg: RenderConfig | None = None) -> None:
+        self.track = track
+        self.cfg = cfg if cfg is not None else RenderConfig()
+        left, right = edges(track)
+        m, n = track.M, self.cfg.chunk_segments
+        self.left: list[np.ndarray] = []
+        self.right: list[np.ndarray] = []
+        self.poly: list[np.ndarray] = []
+        boxes = []
+        for i0 in range(0, m, n):
+            idx = np.arange(i0, min(i0 + n, m) + 1) % m        # +1: overlap of one segment (closes the ring)
+            lc, rc = left[idx], right[idx]
+            self.left.append(lc)
+            self.right.append(rc)
+            self.poly.append(np.concatenate([lc, rc[::-1]]))
+            both = np.concatenate([lc, rc])
+            boxes.append([both[:, 0].min(), both[:, 1].min(), both[:, 0].max(), both[:, 1].max()])
+        self.boxes = np.array(boxes)
+
+        s = np.asarray(track.minisector_s, dtype=np.float64)
+        seg = np.minimum((s / track.ds).astype(np.int64), m - 1)
+        x0, y0, _ = pose_at(track, s, -track.w_right[seg], 0.0)
+        x1, y1, _ = pose_at(track, s, track.w_left[seg], 0.0)
+        self.marks = np.stack([np.stack([x0, y0], 1), np.stack([x1, y1], 1)], 1)   # (K, 2, 2); [0] = start line
+        self.mark_mid = self.marks.mean(axis=1)
+        self.mark_half = 0.5 * np.hypot(x1 - x0, y1 - y0)
+        self._minimaps: dict[tuple[int, int], Minimap] = {}
+
+    # --- visibility ---
+    def view_radius(self, cam: Camera) -> float:
+        """Radius (m) of the circle around the camera centre that covers the screen (any rotation)."""
+        return (0.5 * math.hypot(cam.W, cam.H) + self.cfg.clip_margin_px) / cam.scale
+
+    def visible_chunks(self, cam: Camera) -> np.ndarray:
+        r = self.view_radius(cam)
+        b = self.boxes
+        dx = np.maximum(np.maximum(b[:, 0] - cam.cx, cam.cx - b[:, 2]), 0.0)
+        dy = np.maximum(np.maximum(b[:, 1] - cam.cy, cam.cy - b[:, 3]), 0.0)
+        return np.nonzero(dx * dx + dy * dy <= r * r)[0]
+
+    def visible_marks(self, cam: Camera) -> np.ndarray:
+        r = self.view_radius(cam)
+        d = np.hypot(self.mark_mid[:, 0] - cam.cx, self.mark_mid[:, 1] - cam.cy)
+        return np.nonzero(d <= r + self.mark_half)[0]
+
+    # --- minimap (design D5) ---
+    def minimap(self, W: int, H: int) -> Minimap:
+        """Minimap for a W x H screen: the centerline fitted into a square in the top-right corner."""
+        key = (int(W), int(H))
+        mm = self._minimaps.get(key)
+        if mm is None:
+            mm = self._make_minimap(*key)
+            self._minimaps[key] = mm
+        return mm
+
+    def _make_minimap(self, W: int, H: int) -> Minimap:
+        c = self.cfg
+        side = max(int(c.minimap_frac * min(W, H)), 4 * c.minimap_pad_px)
+        inner = side - 2 * c.minimap_pad_px
+        tr = self.track
+        xmin, xmax, ymin, ymax = tr.x.min(), tr.x.max(), tr.y.min(), tr.y.max()
+        k = inner / max(xmax - xmin, ymax - ymin)
+        ox = c.minimap_pad_px + 0.5 * (inner - (xmax - xmin) * k)
+        oy = c.minimap_pad_px + inner - 0.5 * (inner - (ymax - ymin) * k)
+        surf = pygame.Surface((side, side))
+        surf.fill(c.minimap_bg)
+        mm = Minimap(surf, (W - c.minimap_pad_px - side, c.minimap_pad_px, side, side), xmin, ymin, k, ox, oy)
+        lx = ox + (tr.x - xmin) * k
+        ly = oy - (tr.y - ymin) * k
+        pygame.draw.lines(surf, c.minimap_line, True, np.stack([lx, ly], 1).tolist(), c.minimap_line_px)
+        return mm
+
+
+# --------------------------------------------------------------------------- track
+def _screen(cam: Camera, pts: np.ndarray) -> list:
+    sx, sy = world_to_screen(cam, pts[..., 0], pts[..., 1])
+    return np.stack([sx, sy], -1).tolist()
+
+
+def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool = True) -> None:
+    """Asphalt, edge lines, then the start line and minisector marks.
+
+    With ``clip`` only chunks and marks touching the view circle are drawn; the others
+    give no pixels, so the picture is the same (``clip=False`` is a debugging switch).
+    """
+    c = art.cfg
+    chunks = art.visible_chunks(cam) if clip else range(len(art.poly))
+    marks = art.visible_marks(cam) if clip else range(art.marks.shape[0])
+    for i in chunks:
+        pygame.draw.polygon(surface, c.asphalt, _screen(cam, art.poly[i]))
+    for i in chunks:
+        pygame.draw.lines(surface, c.edge, False, _screen(cam, art.left[i]), c.edge_width_px)
+        pygame.draw.lines(surface, c.edge, False, _screen(cam, art.right[i]), c.edge_width_px)
+    for j in marks:
+        a, b = _screen(cam, art.marks[j])
+        if j == 0:
+            pygame.draw.line(surface, c.start_line, a, b, c.start_line_width_px)
+        else:
+            pygame.draw.line(surface, c.minisector, a, b, c.minisector_width_px)
+
+
+# --------------------------------------------------------------------------- cars
+def _rect(cx, cy, half_l, half_w):
+    """Corners (..., 4, 2) of rectangles centred at (cx, cy) in a local frame."""
+    cx, cy = np.broadcast_arrays(np.asarray(cx, dtype=np.float64), np.asarray(cy, dtype=np.float64))
+    sx = np.array([1.0, 1.0, -1.0, -1.0]) * half_l
+    sy = np.array([-1.0, 1.0, 1.0, -1.0]) * half_w
+    return np.stack([cx[..., None] + sx, cy[..., None] + sy], -1)
+
+
+def _rotate(pts: np.ndarray, ang: np.ndarray) -> np.ndarray:
+    """Rotate points (..., P, 2) by angles broadcast against (...)."""
+    c, s = np.cos(ang)[..., None], np.sin(ang)[..., None]
+    x, y = pts[..., 0], pts[..., 1]
+    return np.stack([c * x - s * y, s * x + c * y], -1)
+
+
+def car_polygons(state: np.ndarray, params: CarParams, cfg: RenderConfig, steer=None):
+    """World polygons of N cars: body (N, 4, 2) and wheels (N, 4, 4, 2) (design D4).
+
+    Corner order of every rectangle: front-right, front-left, rear-left, rear-right in its
+    own frame. The body is centred between the axles; the front wheels are turned by
+    ``steer`` (N,), rad (default 0).
+    """
+    n = state.shape[0]
+    steer = np.zeros(n) if steer is None else np.broadcast_to(np.asarray(steer, dtype=np.float64), (n,))
+    psi = state[:, st.PSI]
+    pos = state[:, None, [st.X, st.Y]]
+
+    body = _rect(0.5 * (params.a - params.b), 0.0, 0.5 * cfg.body_length, 0.5 * cfg.body_width)
+    body = _rotate(np.broadcast_to(body, (n, 4, 2)), psi) + pos
+
+    wheel = _rect(0.0, 0.0, 0.5 * cfg.wheel_length, 0.5 * cfg.wheel_width)           # (4, 2)
+    turn = np.zeros((n, 4))
+    turn[:, :2] = steer[:, None]
+    local = _rotate(np.broadcast_to(wheel, (n, 4, 4, 2)), turn)
+    local = local + np.stack([params.wheel_x, params.wheel_y], -1)[None, :, None, :]
+    wheels = _rotate(local, psi[:, None]) + pos[:, None]
+    return body, wheels
+
+
+def slip_ratio(state: np.ndarray, params: CarParams) -> np.ndarray:
+    """r = max(|kappa|/kappa_peak, |alpha|/alpha_peak) per wheel, (N, 4)."""
+    return np.maximum(
+        np.abs(state[:, st.KAPPA]) / params.kappa_peak, np.abs(state[:, st.ALPHA]) / params.alpha_peak
+    )
+
+
+def wheel_color(r: float, cfg: RenderConfig) -> Color:
+    """Neutral below slip_warn; from slip_warn to 1 a blend from yellow (clearly visible at once)
+    to orange; the stall colour above 1 (design D4)."""
+    if r < cfg.slip_warn:
+        return cfg.wheel_neutral
+    if r > 1.0:
+        return cfg.wheel_stall
+    t = (r - cfg.slip_warn) / (1.0 - cfg.slip_warn)
+    return tuple(int(round(a + t * (b - a))) for a, b in zip(cfg.wheel_warn, cfg.wheel_limit))
+
+
+def draw_cars(surface, cam: Camera, state: np.ndarray, params: CarParams, cfg: RenderConfig, steer=None) -> None:
+    body, wheels = car_polygons(state, params, cfg, steer)
+    ratio = slip_ratio(state, params)
+    small = cfg.body_length * cam.scale < cfg.min_car_px
+    for i in range(state.shape[0]):
+        color = cfg.car_colors[i % len(cfg.car_colors)]
+        if small:
+            sx, sy = world_to_screen(cam, state[i, st.X], state[i, st.Y])
+            h = cfg.min_car_px
+            pygame.draw.rect(surface, color, (int(round(sx - h / 2)), int(round(sy - h / 2)), h, h))
+            continue
+        pygame.draw.polygon(surface, color, _screen(cam, body[i]))
+        for w in range(4):
+            pygame.draw.polygon(surface, wheel_color(float(ratio[i, w]), cfg), _screen(cam, wheels[i, w]))
+
+
+def draw_minimap(surface, art: TrackArt, state: np.ndarray) -> None:
+    c = art.cfg
+    mm = art.minimap(*surface.get_size())
+    surface.blit(mm.surface, mm.rect[:2])
+    sx, sy = mm.to_screen(state[:, st.X], state[:, st.Y])
+    for i in range(state.shape[0]):
+        pygame.draw.circle(surface, c.car_colors[i % len(c.car_colors)], (float(sx[i]), float(sy[i])), c.minimap_marker_px)
+
+
+# --------------------------------------------------------------------------- frame
+def draw_frame(
+    surface: pygame.Surface,
+    art: TrackArt,
+    session: Session,
+    camera: Camera,
+    steer=None,
+    *,
+    params: CarParams | None = None,
+    clip: bool = True,
+) -> None:
+    """Paint one frame: background, track, cars (``steer`` (N,) rad turns the front wheels), minimap.
+
+    ``params`` gives the wheel positions and slip peaks (default ``CarParams()``).
+    """
+    p = params if params is not None else CarParams()
+    surface.fill(art.cfg.background)
+    draw_track(surface, art, camera, clip=clip)
+    draw_cars(surface, camera, session.state, p, art.cfg, steer)
+    draw_minimap(surface, art, session.state)
+
+
+def frame_array(surface: pygame.Surface) -> np.ndarray:
+    """The surface as a contiguous (H, W, 3) uint8 array, rows from top to bottom (design D7)."""
+    return np.ascontiguousarray(pygame.surfarray.array3d(surface).transpose(1, 0, 2))
