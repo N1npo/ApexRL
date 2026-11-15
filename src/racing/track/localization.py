@@ -257,6 +257,17 @@ def laps(track: Track, progress):
 # --- pose on track (design D9) ---
 
 
+def width_at(track: Track, s) -> tuple[np.ndarray, np.ndarray]:
+    """Track widths (w_left, w_right) at s of any shape and any value (taken modulo L).
+
+    Same interpolation of the width tables as :func:`project` and :func:`pose_at`.
+    """
+    u = np.mod(np.asarray(s, dtype=np.float64), track.L) / track.ds
+    seg = np.minimum(np.floor(u).astype(np.int64), track.M - 1)
+    t = u - seg
+    return _interp(track, seg, t, track.w_left), _interp(track, seg, t, track.w_right)
+
+
 def pose_at(track: Track, s, e_lat, dpsi):
     """World pose (x, y, psi) at track coordinates; exact inverse of :func:`project`.
 

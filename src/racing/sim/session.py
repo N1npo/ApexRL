@@ -1,8 +1,9 @@
 """Race session state of N cars and its creation in track coordinates (design D2, D3).
 
-The session holds what the track leaves to the caller: search hints, the last s, the
-accumulated and maximum progress, time, track-limit flags and lap timing. Functions are
-pure: they return a new :class:`Session` and never modify the input one.
+The session holds what the track leaves to the caller: search hints, the last CG
+projection (s, e_lat and the tangent heading theta), the accumulated and maximum
+progress, time, track-limit flags and lap timing. Functions are pure: they return a new
+:class:`Session` and never modify the input one.
 """
 
 from __future__ import annotations
@@ -14,7 +15,9 @@ import numpy as np
 
 from racing.physics import CarParams, make_state, step_n
 from racing.physics import state as st
-from racing.track import Track, crossings, off_track, pose_at, progress_delta, project, wheels_on_track
+from racing.track import (
+    Track, crossings, off_track, pose_at, progress_delta, project, wheels_on_track, width_at,
+)
 
 
 @dataclass(frozen=True, eq=False)
@@ -31,6 +34,8 @@ class Session:
     steps: np.ndarray        # (N,) int64, physics steps since creation or restart of the car
     hint: np.ndarray         # (N,) int64, segment of the last CG projection
     s: np.ndarray            # (N,) s of the last CG projection
+    e_lat: np.ndarray        # (N,) lateral offset of the last CG projection, m
+    theta: np.ndarray        # (N,) tangent heading of the last CG projection (unwrapped table heading)
     progress: np.ndarray     # (N,) accumulated progress, m
     h: np.ndarray            # (N,) maximum progress reached, m
     off: np.ndarray          # (N,) bool, all 4 wheels beyond the edge at the end of the last advance
@@ -67,30 +72,24 @@ def _arrays(session: Session) -> dict:
     return out
 
 
-def _width_at(track: Track, s: np.ndarray, table: np.ndarray) -> np.ndarray:
-    """Width table interpolated at s (same parametrization as the projection)."""
-    u = np.mod(s, track.L) / track.ds
-    seg = np.minimum(np.floor(u).astype(np.int64), track.M - 1)
-    t = u - seg
-    j = np.where(seg + 1 == track.M, 0, seg + 1)
-    return table[seg] + t * (table[j] - table[seg])
+def _place(track: Track, params: CarParams, s, e_lat, dpsi, vx, cars=None) -> dict:
+    """Fields of freshly placed cars (design D3); validates the placement.
 
-
-def _place(track: Track, params: CarParams, s, e_lat, dpsi, vx) -> dict:
-    """Fields of freshly placed cars (design D3); validates the placement."""
+    ``cars`` are the session indices of the placed cars, used in error messages (default 0..n-1).
+    """
     s, e_lat, dpsi, vx = np.broadcast_arrays(
         *(np.atleast_1d(np.asarray(a, dtype=np.float64)) for a in (s, e_lat, dpsi, vx))
     )
     n = s.shape[0]
     if s.ndim != 1:
         raise ValueError(f"car coordinates must be 1-D, got shape {s.shape}")
-    wl = _width_at(track, s, track.w_left)
-    wr = _width_at(track, s, track.w_right)
+    wl, wr = width_at(track, s)
     bad = np.nonzero((e_lat < -wr) | (e_lat > wl))[0]
     if bad.size:
         i = int(bad[0])
+        car = i if cars is None else int(cars[i])
         raise ValueError(
-            f"car {i}: e_lat = {e_lat[i]:g} m is outside the track [-{wr[i]:g}, {wl[i]:g}] m at s = {s[i]:g} m"
+            f"car {car}: e_lat = {e_lat[i]:g} m is outside the track [-{wr[i]:g}, {wl[i]:g}] m at s = {s[i]:g} m"
         )
 
     x, y, psi = pose_at(track, s, e_lat, dpsi)
@@ -112,6 +111,8 @@ def _place(track: Track, params: CarParams, s, e_lat, dpsi, vx) -> dict:
         steps=np.zeros(n, dtype=np.int64),
         hint=proj.seg.astype(np.int64),
         s=proj.s,
+        e_lat=proj.e_lat,
+        theta=proj.theta,
         progress=s_mod.copy(),
         h=s_mod.copy(),
         off=off,
@@ -208,6 +209,8 @@ def advance(track: Track, params: CarParams, session: Session, controls, k: int)
         steps=session.steps + k,
         hint=proj.seg.astype(np.int64),
         s=proj.s,
+        e_lat=proj.e_lat,
+        theta=proj.theta,
         progress=p_new,
         h=cr.h_new,
         off=off,
@@ -247,8 +250,33 @@ def recover(track: Track, params: CarParams, session: Session, mask) -> Session:
         proj = project(track, x, y)
         f["hint"][idx] = proj.seg
         f["s"][idx] = proj.s
+        f["e_lat"][idx] = proj.e_lat
+        f["theta"][idx] = proj.theta
         f["off"][idx] = False
         f["valid"][idx] = False
+    return Session(**f)
+
+
+def place(track: Track, params: CarParams, session: Session, mask, s, e_lat, dpsi, vx) -> Session:
+    """Place the selected cars at track coordinates (s, e_lat, dpsi) rolling at ``vx`` (design D2 of add-env).
+
+    The coordinates broadcast to (number of selected cars,). The cars are set up exactly as
+    by :func:`make_session`: time 0, progress s mod L, a timed lap only on the start line,
+    an out lap elsewhere. The last and the best lap are kept; the other cars are copied
+    unchanged. Raises ``ValueError`` (with the car index and e_lat) for a placement beyond
+    the track edge.
+    """
+    idx = _selected(session, mask)
+    f = _arrays(session)
+    if idx.size:
+        coords = [np.asarray(a, dtype=np.float64) for a in (s, e_lat, dpsi, vx)]
+        try:
+            coords = [np.broadcast_to(a, (idx.size,)) for a in coords]
+        except ValueError:
+            shapes = ", ".join(str(a.shape) for a in coords)
+            raise ValueError(f"coordinates {shapes} do not broadcast to the {idx.size} selected cars") from None
+        for name, value in _place(track, params, *coords, cars=idx).items():
+            f[name][idx] = value
     return Session(**f)
 
 
@@ -257,12 +285,6 @@ def restart(track: Track, params: CarParams, session: Session, mask) -> Session:
 
     Time and progress become 0 and a timed valid lap opens at t = 0, as in
     :func:`make_session`; the last and the best lap are kept (design D7). The other cars
-    are copied unchanged.
+    are copied unchanged. Same as :func:`place` with zero coordinates and speed.
     """
-    idx = _selected(session, mask)
-    f = _arrays(session)
-    if idx.size:
-        z = np.zeros(idx.size)
-        for name, value in _place(track, params, z, z, z, z).items():
-            f[name][idx] = value
-    return Session(**f)
+    return place(track, params, session, mask, 0.0, 0.0, 0.0, 0.0)

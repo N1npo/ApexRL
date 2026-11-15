@@ -13,6 +13,7 @@ from .localization import (
     project,
     wheel_positions,
     wheels_on_track,
+    width_at,
     wrap_angle,
 )
 from .primitives import Arc, Centerline, Clothoid, Straight, build_centerline, turn
@@ -24,6 +25,6 @@ __all__ = [
     "circle", "stadium", "technical",
     "Projection", "project", "heading_error", "wrap_angle",
     "wheel_positions", "wheels_on_track", "off_track",
-    "progress_delta", "laps", "pose_at",
+    "progress_delta", "laps", "pose_at", "width_at",
     "Crossings", "crossings", "lap_table", "split_times", "delta_to_reference", "ideal_lap",
 ]

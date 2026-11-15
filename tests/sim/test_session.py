@@ -7,12 +7,12 @@ import dataclasses
 import numpy as np
 import pytest
 
-from racing.physics import CarParams
+from racing.physics import CarParams, make_controls
 from racing.physics import state as st
-from racing.sim import make_session
-from racing.track import project, stadium
+from racing.sim import advance, make_session, recover
+from racing.track import project, stadium, technical
 
-PER_CAR = ("steps", "hint", "s", "progress", "h", "off", "timed", "valid", "last_lap", "last_valid", "best_lap")
+PER_CAR = ("steps", "hint", "s", "e_lat", "theta", "progress", "h", "off", "timed", "valid", "last_lap", "last_valid", "best_lap")
 
 
 @pytest.fixture(scope="module")
@@ -74,3 +74,27 @@ def test_placement_off_track_rejected(track, params):
         make_session(track, params, np.array([0.0, 50.0]), np.array([0.0, 7.0]), 0.0, 0.0)
     with pytest.raises(ValueError, match=r"car 0.*e_lat = -6.5"):
         make_session(track, params, np.array([50.0]), np.array([-6.5]), 0.0, 0.0)
+
+
+def test_e_lat_and_theta_follow_projection(params):
+    """e_lat and theta of the session are those of the CG projection with the previous hint."""
+    tr = technical()
+    sess = make_session(tr, params, 30.0, 1.0, 0.05, 15.0)
+    proj = project(tr, sess.state[:, st.X], sess.state[:, st.Y])
+    np.testing.assert_array_equal(sess.e_lat, proj.e_lat)
+    np.testing.assert_array_equal(sess.theta, proj.theta)
+
+    rng = np.random.default_rng(11)
+    for _ in range(50):
+        c = make_controls(1, throttle=rng.uniform(0.0, 0.6), brake=rng.uniform(0.0, 0.1),
+                          steer=rng.uniform(-0.05, 0.05))
+        prev = sess
+        sess, _ = advance(tr, params, sess, c, 30)
+        proj = project(tr, sess.state[:, st.X], sess.state[:, st.Y], hint=prev.hint)
+        np.testing.assert_array_equal(sess.e_lat, proj.e_lat)
+        np.testing.assert_array_equal(sess.theta, proj.theta)
+
+    rec = recover(tr, params, sess, np.array([True]))
+    proj = project(tr, rec.state[:, st.X], rec.state[:, st.Y])
+    np.testing.assert_array_equal(rec.e_lat, proj.e_lat)
+    np.testing.assert_array_equal(rec.theta, proj.theta)

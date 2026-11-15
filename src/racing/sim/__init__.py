@@ -4,7 +4,7 @@ Dependency direction (design D1 of add-race-session)::
 
      physics      track
          \\         /
-          racing.sim          state, advance, laps, track limits, recovery, restart
+          racing.sim          state, advance, laps, track limits, recovery, restart, placement
          /         \\
      render        env        (later stages)
 
@@ -14,6 +14,6 @@ environment both build on this module, so the lap time in the HUD and the lap ti
 agent learns on are computed by the same code.
 """
 
-from .session import Events, Session, advance, make_session, recover, restart
+from .session import Events, Session, advance, make_session, place, recover, restart
 
-__all__ = ["Session", "Events", "make_session", "advance", "recover", "restart"]
+__all__ = ["Session", "Events", "make_session", "advance", "recover", "restart", "place"]
