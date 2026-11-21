@@ -1,7 +1,7 @@
 """Deterministic lap evaluation of a policy (design D11 of add-env).
 
 Car 0 of the core starts standing on the start line; the policy maps its observation
-(1, D) to an action (1, 3) every agent step. Leaving the track, a spin or a standstill
+(1, D) to an action (1, 2) every agent step. Leaving the track, a spin or a standstill
 ends the evaluation; the time limit of the core is replaced by ``eval_time_limit`` and
 there is no autoreset. The other cars of the core, if any, get zero actions.
 """

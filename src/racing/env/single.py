@@ -17,7 +17,7 @@ from racing.physics import state as st
 from racing.track import Track
 
 from .config import EnvConfig
-from .core import REASONS, RaceEnvCore
+from .core import ACTION_DIM, REASONS, RaceEnvCore
 from .vector import single_spaces
 
 
@@ -53,8 +53,8 @@ class RaceEnv(gym.Env):
 
     def step(self, action):
         a = np.asarray(action)
-        if a.shape != (3,):
-            raise ValueError(f"action must have shape (3,), got {a.shape}")
+        if a.shape != (ACTION_DIM,):
+            raise ValueError(f"action must have shape ({ACTION_DIM},), got {a.shape}")
         obs, reward, terminated, truncated, info = self.core.step(a[None, :], autoreset=False)
         out: dict[str, Any] = {
             "reason": REASONS[int(info["reason"][0])],

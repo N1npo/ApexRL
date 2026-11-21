@@ -35,7 +35,7 @@ def test_shapes_by_default(tech):
     obs = core.reset(seed=0)
     assert obs.shape == (8, core.obs_dim) and obs.dtype == np.float32
     assert core.obs_dim == 98
-    obs, rew, term, trunc, info = core.step(np.zeros((8, 3), dtype=np.float32))
+    obs, rew, term, trunc, info = core.step(np.zeros((8, 2), dtype=np.float32))
     assert obs.shape == (8, 98) and obs.dtype == np.float32
     assert rew.shape == (8,) and rew.dtype == np.float64
     assert term.shape == (8,) and term.dtype == bool
@@ -55,22 +55,22 @@ def test_invalid_config_rejected(tech):
 def test_action_shape_checked(tech):
     core = RaceEnvCore(tech, P, 4)
     core.reset(seed=0)
-    core.step(np.zeros((4, 3)))
-    for shape in ((3, 3), (4, 2), (4,), (12,)):
+    core.step(np.zeros((4, 2)))
+    for shape in ((3, 2), (4, 3), (4,), (8,)):
         with pytest.raises(ValueError, match="shape"):
             core.step(np.zeros(shape))
 
 
 def test_step_before_reset_rejected(tech):
     with pytest.raises(RuntimeError):
-        RaceEnvCore(tech, P, 1).step(np.zeros((1, 3)))
+        RaceEnvCore(tech, P, 1).step(np.zeros((1, 2)))
 
 
 def test_session_time_after_ten_steps(stad):
     core = RaceEnvCore(stad, P, 2)
     start(core)
     for _ in range(10):
-        core.step(np.array([[0.0, 0.5, 0.0], [0.2, 1.0, 0.0]]))
+        core.step(np.array([[0.0, 0.5], [0.2, 1.0]]))
     np.testing.assert_allclose(core.session.time, 0.5, rtol=0, atol=1e-12)
 
 
@@ -79,8 +79,8 @@ def test_control_memory(stad):
     obs = start(core)
     mem = obs_slices(core.cfg.n_points)["memory"]
     np.testing.assert_array_equal(obs[0, mem], 0.0)
-    obs, *_ = core.step(np.array([[1.0, 0.7, 0.2]]))
-    np.testing.assert_allclose(obs[0, mem], [0.15, 0.7, 0.2], atol=1e-6)     # float32
+    obs, *_ = core.step(np.array([[1.0, -0.2]]))
+    np.testing.assert_allclose(obs[0, mem], [0.15, 0.0, 0.2], atol=1e-6)     # float32
     np.testing.assert_allclose(core.u, [0.15], atol=1e-9)
 
 
@@ -88,7 +88,7 @@ def test_gear_d_standing_with_brake_and_full_lock(stad):
     core = RaceEnvCore(stad, P, 2)
     start(core)
     for _ in range(40):
-        core.step(np.array([[1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]]))
+        core.step(np.array([[1.0, -1.0], [-1.0, -1.0]]))
         np.testing.assert_array_equal(core.session.state[:, st.GEAR], st.GEAR_D)
 
 
@@ -114,5 +114,5 @@ def test_default_reward_scale(stad):
 def test_rolling_back_gives_negative_reward(stad):
     core = RaceEnvCore(stad, P, 1)
     start(core, s=50.0, vx=-3.0)
-    _, r, *_ = core.step(np.zeros((1, 3)))
+    _, r, *_ = core.step(np.zeros((1, 2)))
     assert r[0] < 0.0

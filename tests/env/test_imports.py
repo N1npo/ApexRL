@@ -30,7 +30,7 @@ def test_without_pygame():
             env.step(env.action_space.sample())
         one = RaceEnv(track)
         one.reset(seed=0)
-        one.step(np.zeros(3, dtype=np.float32))
+        one.step(np.zeros(2, dtype=np.float32))
         assert sys.modules["pygame"] is None
         assert "racing.render.draw" not in sys.modules
         """
@@ -43,6 +43,21 @@ def test_no_torch_or_sb3():
         import sys
         import racing.env
         import racing.env.core, racing.env.vector, racing.env.single, racing.env.evaluate
+        for name in ("torch", "stable_baselines3"):
+            assert name not in sys.modules, name
+        """
+    )
+
+
+def test_core_and_render_do_not_load_training_libraries():
+    """spec rl-training: the core packages import without torch and stable-baselines3."""
+    _run(
+        """
+        import os, sys
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        os.environ["SDL_AUDIODRIVER"] = "dummy"
+        import racing.physics, racing.track, racing.sim, racing.env, racing.render
+        import racing.render.draw, racing.render.hud, racing.render.app, racing.render.devices
         for name in ("torch", "stable_baselines3"):
             assert name not in sys.modules, name
         """

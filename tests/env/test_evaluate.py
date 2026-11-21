@@ -44,7 +44,7 @@ def test_lane_keeper_two_laps(track):
 
 def test_leaving_on_first_lap(track):
     core = RaceEnvCore(track, P, 1)
-    res = evaluate(core, lambda obs: np.array([[0.6, 1.0, 0.0]]))
+    res = evaluate(core, lambda obs: np.array([[0.6, 1.0]]))
     assert res.reason == "off"
     assert res.lap1 is None and res.lap2 is None
     assert not res.lap1_valid and not res.lap2_valid
@@ -62,7 +62,7 @@ def test_starts_on_line_after_random_episode(track):
     core = RaceEnvCore(track, P, 3)
     core.reset(seed=5)
     for _ in range(20):
-        core.step(np.tile([0.3, 1.0, 0.0], (3, 1)))
-    res = evaluate(core, lambda obs: np.zeros((1, 3)), time_limit=1.0)
+        core.step(np.tile([0.3, 1.0], (3, 1)))
+    res = evaluate(core, lambda obs: np.zeros((1, 2)), time_limit=1.0)
     assert res.reason == "time"
     assert core.session.timed[0] and core.session.progress[0] == 0.0

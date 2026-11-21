@@ -31,7 +31,7 @@ def test_leaving_straight(track):
     s0, dpsi = track.L - 120.0, 0.2
     start(core, s=s0, dpsi=dpsi, vx=15.0)
     ref = make_session(track, P, s0, 0.0, dpsi, 15.0, dt=cfg.dt)
-    a = np.array([[0.0, 0.3, 0.0]])
+    a = np.array([[0.0, 0.3]])
     u = np.zeros(1)
     for tick in range(1, 200):
         c, u = apply_actions(a, u, cfg, P)
@@ -55,7 +55,7 @@ def test_three_wheels_beyond_edge(track):
     state = core.session.state.copy()
     state[0, st.Y] += 7.0
     core.session = dataclasses.replace(core.session, state=state)
-    _, _, term, trunc, info = core.step(np.zeros((1, 3)))
+    _, _, term, trunc, info = core.step(np.zeros((1, 2)))
     on, _ = wheels_on_track(track, core.session.state, P, hint=core.session.hint)
     assert on.sum() == 1 and on[0, 3]
     assert not term[0] and not trunc[0] and info["reason"][0] == 0
@@ -64,7 +64,7 @@ def test_three_wheels_beyond_edge(track):
 def test_spin(track):
     core = RaceEnvCore(track, P, 2)
     start(core, s=np.array([300.0, 300.0]), dpsi=np.array([2.0, 0.0]), vx=5.0)
-    _, _, term, trunc, info = core.step(np.zeros((2, 3)))
+    _, _, term, trunc, info = core.step(np.zeros((2, 2)))
     np.testing.assert_array_equal(term, [True, False])
     assert not trunc.any()
     assert info["reason"][0] == SPIN and info["reason"][1] == 0
@@ -75,9 +75,9 @@ def test_standstill_on_start_line(track):
     core = RaceEnvCore(track, P, 1, cfg)
     start(core)
     for tick in range(1, 61):
-        _, _, term, trunc, _ = core.step(np.zeros((1, 3)))
+        _, _, term, trunc, _ = core.step(np.zeros((1, 2)))
         assert not term[0] and not trunc[0], tick
-    _, _, term, trunc, info = core.step(np.zeros((1, 3)))
+    _, _, term, trunc, info = core.step(np.zeros((1, 2)))
     assert term[0] and not trunc[0]
     assert info["reason"][0] == STOP
     assert info["episode_time"][0] == pytest.approx(61 * cfg.T, abs=1e-12)
@@ -88,11 +88,11 @@ def test_standstill_counter_restarts(track):
     core = RaceEnvCore(track, P, 1)
     start(core)
     for _ in range(40):
-        assert not core.step(np.zeros((1, 3)))[2][0]
+        assert not core.step(np.zeros((1, 2)))[2][0]
     while core.session.state[0, st.VX] < core.cfg.stop_speed:
-        assert not core.step(np.array([[0.0, 1.0, 0.0]]))[2][0]
+        assert not core.step(np.array([[0.0, 1.0]]))[2][0]
     for _ in range(40):
-        assert not core.step(np.array([[0.0, 0.0, 1.0]]))[2][0]
+        assert not core.step(np.array([[0.0, -1.0]]))[2][0]
 
 
 def _limit_run(track, cfg, n_ticks):
@@ -119,6 +119,6 @@ def test_time_limit_default(track):
 def test_terminated_wins_over_truncated(track):
     core = RaceEnvCore(track, P, 1, EnvConfig(time_limit=0.05))
     start(core, s=300.0, dpsi=2.0, vx=5.0)
-    _, _, term, trunc, info = core.step(np.zeros((1, 3)))
+    _, _, term, trunc, info = core.step(np.zeros((1, 2)))
     assert term[0] and not trunc[0]
     assert info["reason"][0] == SPIN

@@ -36,13 +36,13 @@ def test_check_env_without_render(tech):
 def test_frame(tech):
     env = RaceEnv(tech, P, EnvConfig(render_size=(320, 240)), render_mode="rgb_array")
     env.reset(seed=0)
-    env.step(np.array([0.2, 0.8, 0.0], dtype=np.float32))
+    env.step(np.array([0.2, 0.8], dtype=np.float32))
     a = env.render()
     assert a.shape == (240, 320, 3) and a.dtype == np.uint8
     b = env.render()
     np.testing.assert_array_equal(a, b)
     assert a.std() > 0.0                              # not an empty frame
-    env.step(np.array([0.2, 0.8, 0.0], dtype=np.float32))
+    env.step(np.array([0.2, 0.8], dtype=np.float32))
     env.close()
 
 
@@ -50,11 +50,11 @@ def test_step_scalars_and_info():
     env = RaceEnv(stadium(), P, EnvConfig(time_limit=0.1))
     obs, info = env.reset(seed=4)
     assert obs.shape == (98,) and obs.dtype == np.float32
-    obs, r, term, trunc, info = env.step(np.zeros(3, dtype=np.float32))
+    obs, r, term, trunc, info = env.step(np.zeros(2, dtype=np.float32))
     assert isinstance(r, float) and isinstance(term, bool) and isinstance(trunc, bool)
     assert info["reason"] == "none" and info["episode_time"] == pytest.approx(0.05)
     assert "lap_time" not in info                     # only in a step that closed a lap
-    _, _, term, trunc, info = env.step(np.zeros(3, dtype=np.float32))
+    _, _, term, trunc, info = env.step(np.zeros(2, dtype=np.float32))
     assert trunc and not term and info["reason"] == "time"
 
 

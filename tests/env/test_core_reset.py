@@ -67,7 +67,7 @@ def _run_autoreset(stad, autoreset):
     out = []
     for _ in range(100):
         a = lane_actions(keeper, core)
-        a[2] = [0.0, 0.3, 0.0]
+        a[2] = [0.0, 0.3]
         res = core.step(a, autoreset=autoreset)
         out.append((res, core.session))
         if res[2][2]:
@@ -125,7 +125,7 @@ def _random_run(track, seed, n_steps, n=8):
     out = [core.reset(seed=seed)]
     rng = np.random.default_rng(1)
     for _ in range(n_steps):
-        obs, rew, term, trunc, info = core.step(rng.uniform(-1.0, 1.0, (n, 3)).astype(np.float32))
+        obs, rew, term, trunc, info = core.step(rng.uniform(-1.0, 1.0, (n, 2)).astype(np.float32))
         out.append((obs, rew, term, trunc, info["reason"], info["final_obs"]))
     return out
 
@@ -150,7 +150,7 @@ def _batch_vs_single(track, n, n_steps):
     e = rng.uniform(-2.0, 2.0, n)
     dpsi = rng.uniform(-0.1, 0.1, n)
     vx = rng.uniform(0.0, 30.0, n)
-    actions = rng.uniform(-1.0, 1.0, (n_steps, n, 3))
+    actions = rng.uniform(-1.0, 1.0, (n_steps, n, 2))
     actions[..., 1] = np.abs(actions[..., 1])            # keep moving: more steps on the track
 
     batch = RaceEnvCore(track, P, n)

@@ -11,6 +11,7 @@ dependencies = ["numpy", "pygame>=2.5,<3", "gymnasium>=1.0,<2"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+rl = ["torch>=2.6", "stable-baselines3>=2.4,<3", "tensorboard"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

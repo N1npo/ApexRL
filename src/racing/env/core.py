@@ -18,7 +18,7 @@ from .config import EnvConfig
 from .observe import Scales, obs_dim, observe
 from .profile import max_speed, profile_at, safe_speed_profile
 
-ACTION_DIM = 3   # steering target, throttle, brake
+ACTION_DIM = 2   # steering target, pedal (> 0 throttle, < 0 brake)
 
 # reasons of the end of an episode, in priority order (design D7); 0 = the episode goes on
 NONE, OFF, SPIN, STOP, TIME = 0, 1, 2, 3, 4
@@ -26,12 +26,12 @@ REASONS = ("none", "off", "spin", "stop", "time")
 
 
 def apply_actions(actions, u, cfg: EnvConfig, params: CarParams) -> tuple[np.ndarray, np.ndarray]:
-    """Physics controls (N, 4) and the new steering position u (N,) for actions (N, 3) (design D3).
+    """Physics controls (N, 4) and the new steering position u (N,) for actions (N, 2) (design D3, D14 of add-training).
 
     Actions are clipped to [-1, 1]. u moves towards the steering target by at most
     steer_rate * T per agent step (reaching it exactly when it is closer); the wheel angle
-    is u * delta_max with no grip-limit assist. Throttle and brake are max(a, 0)
-    independently; gear_request 0 keeps gear D. Inputs are not modified.
+    is u * delta_max with no grip-limit assist. One pedal axis p: throttle max(p, 0), brake
+    max(-p, 0), never both; gear_request 0 keeps gear D. Inputs are not modified.
     """
     a = np.clip(np.asarray(actions, dtype=np.float64), -1.0, 1.0)
     u = np.asarray(u, dtype=np.float64)
@@ -40,7 +40,7 @@ def apply_actions(actions, u, cfg: EnvConfig, params: CarParams) -> tuple[np.nda
     u_new = np.where(np.abs(diff) <= d, a[:, 0], u + np.copysign(d, diff))
     controls = np.zeros((a.shape[0], st.CONTROL_DIM))
     controls[:, st.THROTTLE] = np.maximum(a[:, 1], 0.0)
-    controls[:, st.BRAKE] = np.maximum(a[:, 2], 0.0)
+    controls[:, st.BRAKE] = np.maximum(-a[:, 1], 0.0)
     controls[:, st.STEER] = u_new * params.delta_max
     return controls, u_new
 
