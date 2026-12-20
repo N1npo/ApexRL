@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -33,6 +35,8 @@ def test_lane_keeper_two_laps(track):
     res = evaluate(core, policy)
     assert isinstance(res, EvalResult)
     assert res.reason == "done"
+    assert res.distance_m == core.session.progress[0]
+    assert res.distance_m >= 2 * track.L
     assert res.lap1 is not None and res.lap2 is not None
     assert res.lap1_valid and res.lap2_valid
     assert abs(res.lap2 - track.L / 25.0) <= 0.1 * track.L / 25.0
@@ -46,6 +50,7 @@ def test_leaving_on_first_lap(track):
     core = RaceEnvCore(track, P, 1)
     res = evaluate(core, lambda obs: np.array([[0.6, 1.0]]))
     assert res.reason == "off"
+    assert res.distance_m == core.session.progress[0] > 0
     assert res.lap1 is None and res.lap2 is None
     assert not res.lap1_valid and not res.lap2_valid
 
@@ -66,3 +71,25 @@ def test_starts_on_line_after_random_episode(track):
     res = evaluate(core, lambda obs: np.zeros((1, 2)), time_limit=1.0)
     assert res.reason == "time"
     assert core.session.timed[0] and core.session.progress[0] == 0.0
+    assert res.distance_m == 0.0
+
+
+def test_peak_relative_to_start(monkeypatch, track):
+    core = RaceEnvCore(track, P, 2)
+    reset = core.reset_cars
+    step = core.step
+    positions = iter([8, 15, 12])
+
+    def reset_at_offset(*args, **kwargs):
+        obs = reset(*args, **kwargs)
+        core.session = replace(core.session, progress=np.array([10., 100.]))
+        return obs
+
+    def move(*args, **kwargs):
+        result = step(*args, **kwargs)
+        core.session = replace(core.session, progress=np.array([next(positions), 200.]))
+        return result
+
+    monkeypatch.setattr(core, "reset_cars", reset_at_offset)
+    monkeypatch.setattr(core, "step", move)
+    assert evaluate(core, lambda obs: np.zeros((1, 2)), time_limit=3 * core.cfg.T).distance_m == 5

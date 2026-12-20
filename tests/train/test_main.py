@@ -66,3 +66,40 @@ def test_invalid_brake_gain_before_run_folder(tmp_path, capsys):
     assert main(["--brake-gain", "0", "--runs-dir", str(runs), "--name", "x"]) == 2
     assert "brake_gain" in capsys.readouterr().err
     assert not runs.exists()
+
+
+def test_resume_cli(smoke_run, tmp_path, capsys):
+    import json
+    from racing.train.eval import main as evaluate
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    src = smoke_run / "checkpoints" / "final.zip"
+    original = src.read_bytes()
+    args = ["--resume", str(src), "--steps", "512", "--runs-dir", str(tmp_path), "--name", "next"]
+    dest = tmp_path / "next"
+    assert main(args + ["--brake-gain", "0.9"]) == 2
+    assert "brake_gain" in capsys.readouterr().err
+    assert not dest.exists()
+    assert main(args + ["--mirror"]) == 0
+    data = json.loads((dest / "config.json").read_text(encoding="utf-8"))
+    assert data["train"]["mirror"] is True
+    resumed = ["--resume", str(dest / "furthest.zip")]
+    assert config_from_args(resumed)[0].mirror
+    assert not config_from_args(resumed + ["--no-mirror"])[0].mirror
+    assert data["resume"]["step"] == 2048
+    assert data["train"]["total_steps"] == 512
+    assert src.read_bytes() == original
+    record = json.loads((dest / "furthest.json").read_text(encoding="utf-8"))
+    events = EventAccumulator(str(dest / "tb")).Reload()
+    for tag in ("eval/distance_m", "eval/best_distance_m"):
+        event = events.Scalars(tag)[-1]
+        assert event.step == 512
+        assert event.value == pytest.approx(record["distance_m"])
+    capsys.readouterr()
+    assert evaluate([str(dest), "--checkpoint", "furthest"]) == 1
+    assert f"{record['distance_m']:.2f} m" in capsys.readouterr().out
+
+
+def test_resume_missing_file(tmp_path, capsys):
+    assert main(["--resume", str(tmp_path / "missing.zip")]) == 2
+    assert "missing.zip" in capsys.readouterr().err

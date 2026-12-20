@@ -12,6 +12,7 @@ import json
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from racing.env import EnvConfig
@@ -73,7 +74,11 @@ class TrainConfig:
     name: str | None = None             # None: YYYYMMDD-HHMMSS-<track>
     runs_dir: str = "runs"
 
+    mirror: bool = False                # random reflection for each training episode
+
     def __post_init__(self) -> None:
+        if not isinstance(self.mirror, bool):
+            raise ValueError(f"mirror must be a bool, got {self.mirror!r}")
         if self.track not in TRACKS:
             raise ValueError(f"track must be one of {sorted(TRACKS)}, got {self.track!r}")
         if self.algo not in ALGOS:
@@ -173,3 +178,18 @@ def to_json(train: TrainConfig, env: EnvConfig, car: CarParams, **extra: Any) ->
 
 def from_json(text: str) -> tuple[TrainConfig, EnvConfig, CarParams]:
     return from_dict(json.loads(text))
+
+
+def resume_config(checkpoint: Path) -> tuple[TrainConfig, EnvConfig, CarParams]:
+    """Read the config paired with a run-level or periodic checkpoint."""
+    checkpoint = checkpoint.resolve()
+    if checkpoint.suffix.lower() != ".zip" or not checkpoint.is_file():
+        raise ValueError(f"Expected a checkpoint .zip file: {checkpoint}")
+    source = checkpoint.parent
+    if source.name == "checkpoints" and not (source / "config.json").is_file():
+        source = source.parent
+    config = source / "config.json"
+    try:
+        return from_json(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        raise ValueError(f"Cannot read resume config {config}: {exc}") from exc

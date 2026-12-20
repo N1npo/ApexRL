@@ -20,6 +20,7 @@ import os
 import platform
 import warnings
 from collections.abc import Sequence
+from dataclasses import fields
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +35,7 @@ from racing.env import EnvConfig
 from racing.physics import CarParams
 
 from .callbacks import LapEvalCallback, MetricsCallback, PeriodicCheckpoint
-from .config import TrainConfig, make_track_by_name, resolve_device, to_json
+from .config import TrainConfig, make_track_by_name, resolve_device, resume_config, to_json
 from .reference import reference_lap_time
 from .vecenv import CoreVecEnv
 
@@ -78,14 +79,30 @@ def make_model(cfg: TrainConfig, env, device: str) -> PPO:
         )
 
 
+def _check_resume(checkpoint: Path, cfg: TrainConfig, env_cfg: EnvConfig, car: CarParams) -> None:
+    old_cfg, old_env, old_car = resume_config(checkpoint)
+    mutable = {"name", "runs_dir", "total_steps", "checkpoint_every", "eval_every", "device", "torch_threads", "mirror"}
+    for section, old, new in (("train", old_cfg, cfg), ("env", old_env, env_cfg), ("car", old_car, car)):
+        for field in fields(old):
+            if section == "train" and field.name in mutable:
+                continue
+            if getattr(old, field.name) != getattr(new, field.name):
+                raise ValueError(f"Incompatible {section}.{field.name} with {checkpoint}")
+
+
 def train(
     cfg: TrainConfig,
     env_cfg: EnvConfig | None = None,
     car: CarParams | None = None,
     callbacks: Sequence[BaseCallback] = (),
     verbose: int = 0,
+    *,
+    resume_from: Path | None = None,
 ) -> Path:
     """Train PPO by ``cfg``; returns the run folder.
+
+    A trusted resume checkpoint restores policy and optimizer for a fresh stage
+    of ``cfg.total_steps`` additional steps with its own step counter.
 
     Raises ``NotImplementedError`` for ``algo="sac"``, ``RuntimeError`` for an unavailable
     device and ``FileExistsError`` for a busy run name, all before anything is created.
@@ -94,6 +111,9 @@ def train(
     """
     env_cfg = env_cfg if env_cfg is not None else EnvConfig()
     car = car if car is not None else CarParams()
+    if resume_from is not None:
+        resume_from = resume_from.resolve()
+        _check_resume(resume_from, cfg, env_cfg, car)
     if cfg.algo != "ppo":
         raise NotImplementedError(f"algo {cfg.algo!r} is reserved but not implemented; use 'ppo'")
     device = resolve_device(cfg.device)
@@ -101,19 +121,34 @@ def train(
     t_ref = reference_lap_time(track, car, env_cfg)
 
     run_dir = Path(cfg.runs_dir) / run_name(cfg)
-    run_dir.parent.mkdir(parents=True, exist_ok=True)
-    run_dir.mkdir(exist_ok=False)                       # a busy name is an error, the folder is untouched
-    ckpt_dir = run_dir / "checkpoints"
-    ckpt_dir.mkdir()
-    (run_dir / "config.json").write_text(
-        to_json(cfg, env_cfg, car, device=device, reference_lap=t_ref, versions=versions()), encoding="utf-8",
-    )
+    if run_dir.exists():
+        raise FileExistsError(run_dir)
     torch.set_num_threads(default_threads(cfg))
 
     env = CoreVecEnv.from_config(cfg, env_cfg, car)
     try:
+        if cfg.mirror:
+            from .mirror import MirrorEpisodes
+
+            env = MirrorEpisodes(env, env_cfg.n_points, cfg.seed)
         venv = VecMonitor(env)
-        model = make_model(cfg, venv, device)
+        extra = {}
+        if resume_from is None:
+            model = make_model(cfg, venv, device)
+        else:
+            try:
+                model = PPO.load(resume_from, env=venv, device=device)
+            except Exception as exc:
+                raise ValueError(f"Cannot load PPO checkpoint {resume_from}: {exc}") from exc
+            extra["resume"] = {"checkpoint": str(resume_from), "step": model.num_timesteps}
+
+        run_dir.mkdir(parents=True, exist_ok=False)
+        ckpt_dir = run_dir / "checkpoints"
+        ckpt_dir.mkdir()
+        (run_dir / "config.json").write_text(
+            to_json(cfg, env_cfg, car, device=device, reference_lap=t_ref, versions=versions(), **extra),
+            encoding="utf-8",
+        )
         formats = ["stdout", "tensorboard"] if verbose else ["tensorboard"]
         model.set_logger(configure(str(run_dir / "tb"), formats))
         eval_cb = LapEvalCallback(run_dir, cfg.eval_every, track, car, env_cfg, t_ref)
@@ -122,13 +157,12 @@ def train(
             MetricsCallback(), PeriodicCheckpoint(ckpt_dir, cfg.checkpoint_every), eval_cb, *callbacks,
         ])
         try:
-            model.learn(total_timesteps=cfg.total_steps, callback=cb)
+            model.learn(total_timesteps=cfg.total_steps, callback=cb, reset_num_timesteps=True)
         except KeyboardInterrupt:
             model.save(ckpt_dir / "interrupted.zip")
             raise
         if eval_cb.last_eval_step != model.num_timesteps:      # final evaluation
             eval_cb.evaluate_now()
-            model.logger.dump(model.num_timesteps)
         model.save(ckpt_dir / "final.zip")
     finally:
         env.close()

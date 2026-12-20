@@ -121,6 +121,7 @@ class LapEvalCallback(BaseCallback):
         self.core = RaceEnvCore(track, car, 1, env_cfg)
         self.t_ref = t_ref
         self.best: tuple[int, float] | None = None
+        self.best_distance_m: float | None = None
         self.last_eval_step: int | None = None
         self.last: EvalResult | None = None
 
@@ -141,6 +142,15 @@ class LapEvalCallback(BaseCallback):
         rec("eval/valid", float(res.lap2_valid))
         rec("eval/reason", res.reason)
         rec("eval/success", float(success))
+        if self.best_distance_m is None or res.distance_m > self.best_distance_m:
+            self.best_distance_m = res.distance_m
+            self.model.save(self.run_dir / "furthest.zip")
+            record = {"step": self.num_timesteps, "distance_m": res.distance_m, "reason": res.reason}
+            (self.run_dir / "furthest.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+        rec("eval/distance_m", res.distance_m)
+        rec("eval/best_distance_m", self.best_distance_m)
+        # Multiple evaluations can fall within one rollout.
+        self.logger.dump(self.num_timesteps)
         if is_better(res, self.best):
             self.best = best_key(res)
             self.model.save(self.run_dir / "best.zip")
@@ -152,6 +162,7 @@ class LapEvalCallback(BaseCallback):
         if self.verbose:
             print(
                 f"eval @ {self.num_timesteps}: lap1 {_lap(res.lap1):.3f}, lap2 {_lap(res.lap2):.3f} "
-                f"(valid {res.lap2_valid}), reason {res.reason}, success {success}"
+                f"(valid {res.lap2_valid}), reason {res.reason}, success {success}, "
+                f"distance_m {res.distance_m:.3f}, best_distance_m {self.best_distance_m:.3f}"
             )
         return res

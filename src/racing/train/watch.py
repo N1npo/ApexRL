@@ -275,7 +275,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     d = DriveConfig()
     ap = argparse.ArgumentParser(prog="python -m racing.train.watch", description="Watch a trained policy drive.")
     ap.add_argument("run", type=Path, help="run folder, e.g. runs\\tech-s0")
-    ap.add_argument("--checkpoint", default="best", help="best | final | interrupted | a .zip file")
+    ap.add_argument("--checkpoint", default="best", help="best | furthest | final | interrupted | a .zip file")
     ap.add_argument("--speed", type=float, default=1.0, help="simulation speed factor")
     ap.add_argument("--size", type=_size, default=d.window_size, help="window size in physical pixels, WxH")
     ap.add_argument("--fps", type=int, default=d.fps, help="frame cap")

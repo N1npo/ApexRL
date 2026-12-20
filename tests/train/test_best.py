@@ -1,5 +1,8 @@
 """Order of evaluation results for the best checkpoint (spec rl-training «Лучший чекпойнт», design D8)."""
 
+import json
+from unittest.mock import Mock, call
+
 import pytest
 
 pytest.importorskip("torch")
@@ -48,3 +51,35 @@ def test_leaving_is_worst_and_never_replaces():
 
 def test_first_result_is_always_best():
     assert is_better(OFF, None)
+
+
+def test_distance_records(tmp_path, monkeypatch, capsys):
+    from racing.env import EnvConfig
+    from racing.physics import CarParams
+    from racing.track import stadium
+    from racing.train.callbacks import LapEvalCallback
+
+    cb = LapEvalCallback(tmp_path, 10, stadium(), CarParams(), EnvConfig(), 60.0)
+    cb.verbose = 1
+    cb.model = Mock()
+    assert OFF.distance_m == 0.0
+    results = [OFF, EvalResult(None, False, None, False, "spin", 12.5),
+               EvalResult(None, False, None, False, "time", 12.5), FLY_FAST]
+    monkeypatch.setattr("racing.train.callbacks.evaluate", Mock(side_effect=results))
+    for step, result in enumerate(results, 1):
+        cb.num_timesteps = step * 10
+        cb.evaluate_now()
+        peak = 0.0 if step == 1 else 12.5
+        cb.logger.record.assert_any_call("eval/distance_m", result.distance_m)
+        cb.logger.record.assert_any_call("eval/best_distance_m", peak)
+        cb.logger.dump.assert_called_once_with(step * 10)
+        cb.logger.reset_mock()
+        out = capsys.readouterr().out
+        assert f"distance_m {result.distance_m:.3f}, best_distance_m {peak:.3f}" in out
+        assert json.loads((tmp_path / "furthest.json").read_text()) == {
+            "step": min(step, 2) * 10, "distance_m": peak, "reason": "off" if step == 1 else "spin",
+        }
+    saves = cb.model.save.call_args_list
+    assert saves.count(call(tmp_path / "furthest.zip")) == 2
+    assert saves.count(call(tmp_path / "best.zip")) == 2
+    assert json.loads((tmp_path / "best.json").read_text())["step"] == 40

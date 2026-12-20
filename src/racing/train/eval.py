@@ -1,4 +1,4 @@
-"""Evaluation of a run: ``python -m racing.train.eval RUN [--checkpoint best|final|interrupted|FILE]
+"""Evaluation of a run: ``python -m racing.train.eval RUN [--checkpoint best|furthest|final|interrupted|FILE]
 [--device cpu|cuda]`` (design D9).
 
 Prints the standing-start lap, the flying lap, the reference, the end reason and the
@@ -22,7 +22,7 @@ def _fmt(t: float | None, valid: bool) -> str:
 def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m racing.train.eval", description="Evaluate a training run.")
     ap.add_argument("run", type=Path, help="run folder, e.g. runs\\tech-s0")
-    ap.add_argument("--checkpoint", default="best", help="best | final | interrupted | a .zip file")
+    ap.add_argument("--checkpoint", default="best", help="best | furthest | final | interrupted | a .zip file")
     ap.add_argument("--device", default="cpu", choices=("cpu", "cuda"))
     return ap.parse_args(argv)
 
@@ -52,6 +52,7 @@ def main(argv=None) -> int:
     print(f"run        {run.name} ({run.train_cfg.track}), checkpoint {run.checkpoint.name}")
     print(f"lap1       {_fmt(res.lap1, res.lap1_valid)}   standing start")
     print(f"lap2       {_fmt(res.lap2, res.lap2_valid)}   flying lap")
+    print(f"distance   {res.distance_m:.2f} m")
     print(f"reference  {t_ref:.2f} s")
     print(f"reason     {res.reason}")
     print(f"verdict    {'successful' if ok else 'NOT successful'}")

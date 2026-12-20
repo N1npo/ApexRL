@@ -45,12 +45,13 @@ def _last_step(folder: Path) -> Path | None:
 
 
 def resolve_checkpoint(run_dir: Path, checkpoint: str = "best") -> Path:
-    """``best`` | ``final`` | ``interrupted`` | a file (absolute or relative to the run folder).
+    """``best`` | ``furthest`` | ``final`` | ``interrupted`` | a file (absolute or relative to the run folder).
 
     ``best`` falls back to ``final.zip`` and then to the last ``step_*.zip`` with a warning.
     """
     ckpt = run_dir / "checkpoints"
     named = {"best": run_dir / "best.zip", "final": ckpt / "final.zip", "interrupted": ckpt / "interrupted.zip"}
+    named["furthest"] = run_dir / "furthest.zip"
     if checkpoint in named:
         path = named[checkpoint]
         if path.is_file():

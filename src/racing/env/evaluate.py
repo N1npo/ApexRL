@@ -30,6 +30,7 @@ class EvalResult:
     lap2: float | None          # flying lap, s
     lap2_valid: bool
     reason: str
+    distance_m: float = 0.0
 
 
 def evaluate(
@@ -49,6 +50,8 @@ def evaluate(
     mask = np.zeros(core.n, dtype=bool)
     mask[0] = True
     obs = core.reset_cars(mask, 0.0, 0.0, 0.0, 0.0)
+    start = float(core.session.progress[0])
+    distance_m = 0.0
 
     laps: list[tuple[float, bool]] = []
     reason = REASONS[TIME]
@@ -56,6 +59,7 @@ def evaluate(
     for _ in range(limit):
         actions[0] = np.asarray(policy(obs[0:1]), dtype=np.float64).reshape(ACTION_DIM)
         obs, _, _, _, info = core.step(actions, autoreset=False)
+        distance_m = max(distance_m, float(core.session.progress[0]) - start)
         if np.isfinite(info["lap_time"][0]):
             laps.append((float(info["lap_time"][0]), bool(info["lap_valid"][0])))
             if len(laps) == _LAPS:
@@ -67,4 +71,4 @@ def evaluate(
             break
     laps += [(None, False)] * (_LAPS - len(laps))
     (t1, v1), (t2, v2) = laps
-    return EvalResult(lap1=t1, lap1_valid=v1, lap2=t2, lap2_valid=v2, reason=reason)
+    return EvalResult(lap1=t1, lap1_valid=v1, lap2=t2, lap2_valid=v2, reason=reason, distance_m=distance_m)
