@@ -12,7 +12,7 @@ import torch  # noqa: E402
 from racing.env import EnvConfig  # noqa: E402
 from racing.physics import CarParams  # noqa: E402
 from racing.train.config import (  # noqa: E402
-    TRACKS, TrainConfig, from_json, make_track_by_name, resolve_device, to_json,
+    TRACKS, TrainConfig, config_dict, from_dict, from_json, make_track_by_name, resolve_device, to_json,
 )
 
 
@@ -106,3 +106,17 @@ def test_resolve_device_with_cuda(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     assert resolve_device("auto") == "cuda"
     assert resolve_device("cuda") == "cuda"
+
+
+def test_old_config_without_brake_gain_loads_with_one():
+    """Runs saved before add-brake-gain keep brake = -pedal (design D4)."""
+    d = config_dict(TrainConfig(), EnvConfig(time_limit=60.0, n_points=12), CarParams())
+    del d["env"]["brake_gain"]
+    _, env, _ = from_dict(d)
+    assert env.brake_gain == 1.0
+    assert env.time_limit == 60.0 and env.n_points == 12
+
+
+def test_brake_gain_round_trip():
+    text = to_json(TrainConfig(), EnvConfig(brake_gain=0.4), CarParams())
+    assert from_json(text)[1].brake_gain == 0.4

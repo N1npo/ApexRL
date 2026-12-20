@@ -11,7 +11,7 @@ from racing.physics import CarParams
 from racing.physics import state as st
 
 P = CarParams()
-CFG = EnvConfig()
+CFG = EnvConfig(brake_gain=1.0)   # brake = -pedal; scaling has its own tests below
 
 
 def test_action_is_steer_and_pedal():
@@ -67,3 +67,21 @@ def test_gear_request_always_zero_and_inputs_untouched():
     np.testing.assert_array_equal(c[:, st.GEAR_REQUEST], 0.0)
     np.testing.assert_array_equal(a, a0)
     np.testing.assert_array_equal(u, 0.0)
+
+
+@pytest.mark.parametrize("pedal, brake", [(-1.0, 0.4), (-0.5, 0.2)])
+def test_brake_gain_scales_brake(pedal, brake):
+    c, _ = apply_actions(np.array([[0.0, pedal]]), np.zeros(1), EnvConfig(brake_gain=0.4), P)
+    assert c[0, st.THROTTLE] == 0.0
+    assert c[0, st.BRAKE] == pytest.approx(brake, abs=1e-12)
+
+
+@pytest.mark.parametrize("gain", [1.0, 0.4, 0.1])
+def test_brake_gain_leaves_throttle(gain):
+    c, _ = apply_actions(np.array([[0.0, 0.5]]), np.zeros(1), EnvConfig(brake_gain=gain), P)
+    np.testing.assert_allclose(c[0, [st.THROTTLE, st.BRAKE]], [0.5, 0.0], atol=1e-15)
+
+
+def test_brake_gain_one_keeps_pedal():
+    c, _ = apply_actions(np.array([[0.0, -0.3]]), np.zeros(1), EnvConfig(brake_gain=1.0), P)
+    np.testing.assert_allclose(c[0, [st.THROTTLE, st.BRAKE]], [0.0, 0.3], atol=1e-15)

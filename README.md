@@ -299,7 +299,7 @@ python -m racing.train --name tech-s0 --seed 0                 # technical, по
 python -m racing.train --name smoke --steps 20000 --procs 2 --cars 64 --mode workers --device cpu   # быстрая проверка
 ```
 
-Флаги: `--name` (имя папки запуска, по умолчанию `ГГГГММДД-ЧЧММСС-<трасса>`), `--track technical|stadium|circle`, `--device auto|cpu|cuda` (`auto` — CUDA, если есть), `--steps` (бюджет шагов машин), `--procs` (M), `--cars` (N), `--seed`, `--mode inproc|workers`, `--runs-dir` (по умолчанию `runs`). Гиперпараметры PPO: `--lr` (3e-4), `--ent-coef` (0.0), `--epochs` (5), `--batch-size` (16 384). Если `--batch-size` не задан и размер по умолчанию больше одного отрезка сбора M·N·64, команда уменьшает его до размера отрезка. Ctrl+C сохраняет `checkpoints\interrupted.zip` и останавливает воркеры.
+Флаги: `--name` (имя папки запуска, по умолчанию `ГГГГММДД-ЧЧММСС-<трасса>`), `--track technical|stadium|circle`, `--device auto|cpu|cuda` (`auto` — CUDA, если есть), `--steps` (бюджет шагов машин), `--procs` (M), `--cars` (N), `--seed`, `--mode inproc|workers`, `--runs-dir` (по умолчанию `runs`). Гиперпараметры PPO: `--lr` (3e-4), `--ent-coef` (0.0), `--epochs` (5), `--batch-size` (16 384). Если `--batch-size` не задан и размер по умолчанию больше одного отрезка сбора M·N·64, команда уменьшает его до размера отрезка. Масштаб тормоза среды: `--brake-gain` (0.3, в (0, 1]): тормоз = масштаб · max(−педаль, 0), запуски до него загружаются с 1.0. Ctrl+C сохраняет `checkpoints\interrupted.zip` и останавливает воркеры.
 
 **Папка запуска** `runs\<имя>\` (имя, которое уже есть, отклоняется, папка не меняется):
 

@@ -154,11 +154,16 @@ def config_dict(train: TrainConfig, env: EnvConfig, car: CarParams, **extra: Any
 
 
 def from_dict(d: dict) -> tuple[TrainConfig, EnvConfig, CarParams]:
-    """Configs from :func:`config_dict`; lists become tuples again."""
+    """Configs from :func:`config_dict`; lists become tuples again.
+
+    An env config without ``brake_gain`` (saved before add-brake-gain) loads with 1.0, not
+    with the current default, so old runs are evaluated and watched as before.
+    """
     train = dict(d["train"])
     train["net_arch"] = tuple(train["net_arch"])
     env = dict(d["env"])
     env["render_size"] = tuple(env["render_size"])
+    env.setdefault("brake_gain", 1.0)   # runs saved before add-brake-gain: brake = -pedal (design D4)
     return TrainConfig(**train), EnvConfig(**env), CarParams(**d["car"])
 
 

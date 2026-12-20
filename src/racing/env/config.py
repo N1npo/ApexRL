@@ -16,6 +16,8 @@ class EnvConfig:
     k: int = 50                         # physics steps per agent step
     dt: float = 1e-3                    # s, physics step
     steer_rate: float = 3.0             # 1/s, rate limit of the steering position u
+    brake_gain: float = 0.3             # brake = brake_gain * max(-pedal, 0), in (0, 1] (add-brake-gain D1);
+                                        # lock-up threshold measurement: conclusion 7 of docs/experiments.md
 
     # --- observation (design D4) ---
     n_points: int = 20                  # P, points per edge
@@ -61,6 +63,8 @@ class EnvConfig:
                 raise ValueError(f"{name} must be > 0, got {v!r}")
         if self.reward_scale is not None and not (math.isfinite(self.reward_scale) and self.reward_scale > 0.0):
             raise ValueError(f"reward_scale must be > 0 or None, got {self.reward_scale!r}")
+        if not (math.isfinite(self.brake_gain) and 0.0 < self.brake_gain <= 1.0):
+            raise ValueError(f"brake_gain must be in (0, 1], got {self.brake_gain!r}")
         if not 0.0 < self.spin_angle <= math.pi:
             raise ValueError(f"spin_angle must be in (0, pi], got {self.spin_angle!r}")
         if not 0.0 <= self.p_line <= 1.0:

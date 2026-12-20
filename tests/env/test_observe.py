@@ -116,7 +116,7 @@ def test_pose_and_memory_positions(track, scales):
     sl = obs_slices(CFG.n_points)
     assert obs[0, sl["e_lat"]][0] == pytest.approx(2.0 / 6.0, abs=1e-9)
     assert obs[0, sl["dpsi"]][0] == pytest.approx(0.1 / math.pi, abs=1e-9)
-    np.testing.assert_allclose(obs[0, sl["memory"]], [0.25, 0.7, 0.2], atol=1e-12)
+    np.testing.assert_allclose(obs[0, sl["memory"]], [0.25, 0.7, 0.2 / CFG.brake_gain], atol=1e-12)   # brake / brake_gain
     assert obs[0, sl["vx"]][0] == pytest.approx(5.0 / scales.v, abs=1e-12)
 
 
@@ -126,3 +126,28 @@ def test_layout_covers_vector():
     for s in sl.values():
         covered[s] += 1
     np.testing.assert_array_equal(covered, 1)
+
+
+def test_brake_memory_scaled_by_brake_gain(track):
+    """brake_gain 0.4: physical brake in core.pedals and raw memory, action-sized normalized brake."""
+    from racing.env.core import RaceEnvCore
+    from tests.env.helpers import start
+
+    cfg = EnvConfig(brake_gain=0.4)
+    core = RaceEnvCore(track, P, 1, cfg)
+    mem = obs_slices(cfg.n_points)["memory"]
+    start(core)
+    obs, *_ = core.step(np.array([[1.0, -0.5]]))
+    raw = obs[0, mem].astype(np.float64) * core.scales.div[mem]
+    np.testing.assert_allclose(raw, [0.15, 0.0, 0.2], atol=1e-6)
+    np.testing.assert_allclose(core.pedals[0], [0.0, 0.2], atol=1e-12)
+    obs, *_ = core.step(np.array([[1.0, -1.0]]))
+    assert obs[0, mem][2] == pytest.approx(1.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("gain", [1.0, 0.4])
+def test_brake_scale_is_brake_gain(gain):
+    cfg = EnvConfig(brake_gain=gain)
+    mem = obs_slices(cfg.n_points)["memory"]
+    div = Scales.make(cfg, P).div[mem]
+    assert div[0] == 1.0 and div[1] == 1.0 and div[2] == gain

@@ -1,6 +1,7 @@
 """Training: ``python -m racing.train [--name NAME] [--track technical|stadium|circle]
 [--device auto|cpu|cuda] [--steps N] [--procs M] [--cars N] [--seed S] [--mode inproc|workers]
-[--runs-dir DIR] [--lr LR] [--ent-coef C] [--epochs E] [--batch-size B]`` (design D4, D6).
+[--runs-dir DIR] [--lr LR] [--ent-coef C] [--epochs E] [--batch-size B] [--brake-gain G]``
+(design D4, D6; D5 of add-brake-gain).
 
 Worker processes are spawned, and a spawned process re-imports this module, so the module
 level imports only the light config; everything else runs inside
@@ -12,6 +13,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from racing.env.config import EnvConfig
 from racing.train.config import DEVICES, MODES, TRACKS, TrainConfig
 
 
@@ -31,11 +33,15 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--ent-coef", type=float, default=d.ent_coef, help="PPO entropy bonus")
     ap.add_argument("--epochs", type=int, default=d.n_epochs, help="PPO epochs per rollout")
     ap.add_argument("--batch-size", type=int, default=None, help="PPO minibatch (default: %d)" % d.batch_size)
+    ap.add_argument(
+        "--brake-gain", type=float, default=None,
+        help="brake = gain * max(-pedal, 0), in (0, 1] (default: %g)" % EnvConfig().brake_gain,
+    )
     return ap.parse_args(argv)
 
 
-def config_from_args(argv=None) -> TrainConfig:
-    """TrainConfig from the command line; ValueError naming the field for invalid values.
+def config_from_args(argv=None) -> tuple[TrainConfig, EnvConfig]:
+    """Training and environment configs from the command line; ValueError naming the field.
 
     Without --batch-size, a default batch size that does not fit into one rollout (small
     M * N) is lowered to the rollout size M * N * n_steps.
@@ -53,19 +59,20 @@ def config_from_args(argv=None) -> TrainConfig:
     elif 0 < rollout < d.batch_size:
         kw["batch_size"] = rollout
         print(f"note: batch_size lowered to M*N*n_steps = {rollout}", file=sys.stderr)
-    return TrainConfig(**kw)
+    env = EnvConfig() if a.brake_gain is None else EnvConfig(brake_gain=a.brake_gain)
+    return TrainConfig(**kw), env
 
 
 def main(argv=None) -> int:
     try:
-        cfg = config_from_args(argv)
+        cfg, env_cfg = config_from_args(argv)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     from racing.train.run import train          # heavy imports only in the main process
 
     try:
-        run_dir = train(cfg, verbose=1)
+        run_dir = train(cfg, env_cfg=env_cfg, verbose=1)
     except (NotImplementedError, RuntimeError, FileExistsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

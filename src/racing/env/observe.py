@@ -85,6 +85,9 @@ class Scales:
         div[sl["ax"]] = div[sl["ay"]] = a
         div[sl["kappa"]] = p.kappa_peak
         div[sl["alpha"]] = p.alpha_peak
+        # memory [u, throttle, brake]: the brake is physical (brake_gain * pedal), dividing by
+        # brake_gain gives the brake part of the action in [0, 1] (design D2 of add-brake-gain)
+        div[sl["memory"].start + 2] = cfg.brake_gain
         for arr in (edge, div):
             arr.flags.writeable = False
         return cls(edge=edge, dpsi=np.pi, v=v, r=cfg.r_scale, a=a, kappa=p.kappa_peak, alpha=p.alpha_peak, div=div)

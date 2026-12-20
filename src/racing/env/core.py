@@ -31,7 +31,8 @@ def apply_actions(actions, u, cfg: EnvConfig, params: CarParams) -> tuple[np.nda
     Actions are clipped to [-1, 1]. u moves towards the steering target by at most
     steer_rate * T per agent step (reaching it exactly when it is closer); the wheel angle
     is u * delta_max with no grip-limit assist. One pedal axis p: throttle max(p, 0), brake
-    max(-p, 0), never both; gear_request 0 keeps gear D. Inputs are not modified.
+    brake_gain * max(-p, 0) (design D1 of add-brake-gain: full pedal stays below the front
+    lock-up threshold), never both; gear_request 0 keeps gear D. Inputs are not modified.
     """
     a = np.clip(np.asarray(actions, dtype=np.float64), -1.0, 1.0)
     u = np.asarray(u, dtype=np.float64)
@@ -40,7 +41,7 @@ def apply_actions(actions, u, cfg: EnvConfig, params: CarParams) -> tuple[np.nda
     u_new = np.where(np.abs(diff) <= d, a[:, 0], u + np.copysign(d, diff))
     controls = np.zeros((a.shape[0], st.CONTROL_DIM))
     controls[:, st.THROTTLE] = np.maximum(a[:, 1], 0.0)
-    controls[:, st.BRAKE] = np.maximum(-a[:, 1], 0.0)
+    controls[:, st.BRAKE] = cfg.brake_gain * np.maximum(-a[:, 1], 0.0)
     controls[:, st.STEER] = u_new * params.delta_max
     return controls, u_new
 
