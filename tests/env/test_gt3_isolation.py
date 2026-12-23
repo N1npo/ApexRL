@@ -15,7 +15,8 @@ from tests.env.helpers import start
 
 
 @pytest.mark.parametrize("gt3", [False, True], ids=["scheme", "gt3"])
-def test_render_preserves_rollout(monkeypatch, gt3):
+@pytest.mark.parametrize("smooth", [False, True], ids=["legacy", "interactive"])
+def test_render_preserves_rollout(monkeypatch, gt3, smooth):
     track, params = stadium(), CarParams()
     cfg = EnvConfig(time_limit=0.5)
     baseline = core.RaceEnvCore(track, params, 1, cfg)
@@ -46,11 +47,11 @@ def test_render_preserves_rollout(monkeypatch, gt3):
         camera = Camera(car[st.X], car[st.Y], 0.0, 20.0, *surface.get_size())
         options = dict(gt3=True, brakes=rendered.pedals[:, 1]) if gt3 else {}
         draw_frame(surface, art, session, camera, steer=rendered.u * params.delta_max,
-                   params=params, **options)
+                   params=params, smooth=smooth, **options)
         if gt3 and tick == 0:
             scheme = pygame.Surface(surface.get_size())
             draw_frame(scheme, art, session, camera, steer=rendered.u * params.delta_max,
-                       params=params)
+                       params=params, smooth=smooth)
             assert not np.array_equal(pygame.surfarray.array3d(surface), pygame.surfarray.array3d(scheme))
 
         for field in fields(session):

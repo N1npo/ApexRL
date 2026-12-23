@@ -61,9 +61,13 @@ class TrackArt:
         self.left: list[np.ndarray] = []
         self.right: list[np.ndarray] = []
         self.poly: list[np.ndarray] = []
+        # Shared vertex normals keep both sides of each stroke continuous at chunk joins.
+        normals = np.column_stack((track.nx, track.ny))
+        self.normals = []
         boxes = []
         for i0 in range(0, m, n):
             idx = np.arange(i0, min(i0 + n, m) + 1) % m        # +1: overlap of one segment (closes the ring)
+            self.normals.append(normals[idx])
             lc, rc = left[idx], right[idx]
             self.left.append(lc)
             self.right.append(rc)
@@ -132,7 +136,52 @@ def _screen(cam: Camera, pts: np.ndarray) -> list:
     return np.stack([sx, sy], -1).tolist()
 
 
-def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool = True) -> None:
+def _stroke(surface, color, points, width, normal):
+    # aalines contributes one pixel across the two fringes combined.
+    if width == 1:
+        pygame.draw.aalines(surface, color, False, points.tolist())
+        return
+    offset = normal * ((width - 1) / 2)
+    ribbon = np.concatenate((points + offset, (points - offset)[::-1]))
+    # Keep the opaque fill inside the AA fringe even at half-pixel ties.
+    inner = normal * ((width - 2) / 2)
+    if width == 2:
+        pygame.draw.lines(surface, color, False, np.rint(points).tolist())
+    else:
+        core = np.concatenate((points + inner, (points - inner)[::-1]))
+        pygame.draw.polygon(surface, color, np.rint(core).tolist())
+    pygame.draw.aalines(surface, color, True, ribbon.tolist())
+
+
+def _smooth_track(surface, art, cam, chunks, marks):
+    c = art.cfg
+    co, si = math.cos(cam.phi), math.sin(cam.phi)
+    rotation = np.array([[co, si], [si, -co]])
+    transform = rotation * cam.scale
+    origin = np.array([cam.cx, cam.cy])
+    # pygame AA coordinates address pixel centres.
+    center = np.array([cam.W / 2 - .5, cam.H / 2 - .5])
+    outlines = []
+    for i in chunks:
+        poly = (art.poly[i] - origin) @ transform + center
+        pygame.draw.polygon(surface, c.asphalt, np.rint(poly).tolist())
+        normal = art.normals[i] @ rotation
+        outlines.append((poly, normal))
+    for poly, normal in outlines:
+        n = len(normal)
+        for side in (poly[:n], poly[n:][::-1]):
+            _stroke(surface, c.edge, side, c.edge_width_px, normal)
+    for j in marks:
+        points = (art.marks[j] - origin) @ transform + center
+        dx, dy = points[1] - points[0]
+        normal = np.array([-dy, dx]) / max(math.hypot(dx, dy), 1e-12)
+        color = c.minisector if j else c.start_line
+        width = c.minisector_width_px if j else c.start_line_width_px
+        _stroke(surface, color, points, width, normal)
+
+
+def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool = True,
+               *, smooth: bool = False) -> None:
     """Asphalt, edge lines, then the start line and minisector marks.
 
     With ``clip`` only chunks and marks touching the view circle are drawn; the others
@@ -141,6 +190,9 @@ def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool =
     c = art.cfg
     chunks = art.visible_chunks(cam) if clip else range(len(art.poly))
     marks = art.visible_marks(cam) if clip else range(art.marks.shape[0])
+    if smooth:
+        _smooth_track(surface, art, cam, chunks, marks)
+        return
     for i in chunks:
         pygame.draw.polygon(surface, c.asphalt, _screen(cam, art.poly[i]))
     for i in chunks:
@@ -152,6 +204,7 @@ def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool =
             pygame.draw.line(surface, c.start_line, a, b, c.start_line_width_px)
         else:
             pygame.draw.line(surface, c.minisector, a, b, c.minisector_width_px)
+
 
 
 # --------------------------------------------------------------------------- cars
@@ -247,19 +300,22 @@ def draw_frame(
     *,
     gt3: bool = False,
     brakes=None,
+    smooth: bool = False,
     params: CarParams | None = None,
     clip: bool = True,
 ) -> None:
     """Paint one frame: background, track, cars (``steer`` (N,) rad turns the front wheels), minimap.
 
     ``params`` gives the wheel positions and slip peaks (default ``CarParams()``).
+    Interactive clients enable ``smooth`` for the track and GT3 only. Keep the
+    default rasterization for existing consumers such as Gymnasium rgb_array.
     """
     p = params if params is not None else CarParams()
     surface.fill(art.cfg.background)
-    draw_track(surface, art, camera, clip=clip)
+    draw_track(surface, art, camera, clip=clip, smooth=smooth)
     length = art.cfg.body_length * camera.scale
     if not (gt3 and length >= art.cfg.min_car_px
-            and art.gt3.draw(surface, camera, session.state, p, length, brakes)):
+            and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth)):
         draw_cars(surface, camera, session.state, p, art.cfg, steer)
     draw_minimap(surface, art, session.state)
 

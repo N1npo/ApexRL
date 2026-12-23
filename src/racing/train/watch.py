@@ -241,7 +241,7 @@ class AgentViewer:
         steer = np.array([self.core.u[CAR] * self.params.delta_max])
         draw_frame(
             self.surface, self.art, session, self.camera, steer,
-            params=self.params, gt3=self.gt3, brakes=self.core.pedals[:, 1],
+            params=self.params, gt3=self.gt3, brakes=self.core.pedals[:, 1], smooth=True,
         )
         hud = hud_model(
             self.track, self.core.session, CAR, float(self.core.u[CAR]), float(self.core.pedals[CAR, 0]),

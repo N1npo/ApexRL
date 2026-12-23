@@ -33,7 +33,18 @@ def test_check_env_without_render(tech):
     check_env(RaceEnv(tech, P), skip_render_check=True)
 
 
-def test_frame(tech):
+def test_frame(tech, monkeypatch):
+    from racing.render import draw
+
+    original = draw.draw_frame
+
+    def check_legacy(surface, *args, **kwargs):
+        original(surface, *args, **kwargs)
+        expected = surface.copy()
+        original(expected, *args, **dict(kwargs, smooth=False, gt3=False))
+        np.testing.assert_array_equal(draw.frame_array(surface), draw.frame_array(expected))
+
+    monkeypatch.setattr(draw, "draw_frame", check_legacy)
     env = RaceEnv(tech, P, EnvConfig(render_size=(320, 240)), render_mode="rgb_array")
     env.reset(seed=0)
     env.step(np.array([0.2, 0.8], dtype=np.float32))

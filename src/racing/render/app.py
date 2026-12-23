@@ -154,7 +154,7 @@ class ManualDriving:
         steer[CAR] = self.delta
         draw_frame(
             self.surface, self.art, self.session, self.camera, steer,
-            params=self.params, gt3=self.gt3, brakes=self.brakes,
+            params=self.params, gt3=self.gt3, brakes=self.brakes, smooth=True,
         )
         self.hud = hud_model(
             self.track, self.session, CAR, self.u, cmd.throttle, cmd.brake,

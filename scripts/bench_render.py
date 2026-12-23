@@ -10,6 +10,9 @@ Run from the repository root:  python scripts\\bench_render.py
 
 from __future__ import annotations
 
+import argparse
+import inspect
+import json
 import os
 import sys
 import time
@@ -47,6 +50,15 @@ def stats(ms: list[float]) -> tuple[float, float]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=["legacy", "smooth", "both"], default="both")
+    parser.add_argument("--output", type=Path, help="save per-mode results as JSON")
+    args = parser.parse_args()
+    modes = ["legacy", "smooth"] if args.mode == "both" else [args.mode]
+    supports_mode = "smooth" in inspect.signature(draw_frame).parameters
+    if "smooth" in modes and not supports_mode:
+        parser.error("draw_frame lacks smooth. Use --mode legacy on baseline.")
+    results = []
     pygame.init()
     cfg = RenderConfig()
     p = CarParams()
@@ -60,9 +72,10 @@ def main() -> None:
 
     print(f"technical track, {W} x {H}, {N_CAMERAS} cameras per mode, car at {SPEED:g} m/s")
     print(f"TrackArt build: {t_art:.1f} ms ({len(art.poly)} chunks)\n")
-    print(f"{'view':<12}{'camera':<10}{'draw mean':>11}{'draw p95':>10}"
+    print(f"{'path':<9}{'view':<12}{'camera':<10}{'draw mean':>11}{'draw p95':>10}"
           f"{'frame mean':>12}{'frame p95':>11}{'chunks':>8}")
-    for mode, gt3 in product((NORTH_UP, HEADING_UP), (False, True)):
+    for mode, gt3, path in product((NORTH_UP, HEADING_UP), (False, True), modes):
+        options = {"smooth": path == "smooth"} if supports_mode else {}
         draw_ms, frame_ms, chunks = [], [], []
         for i in range(-20, N_CAMERAS):
             throttle, brake = (0.0, 0.15) if i % 2 else (0.5, 0.0)
@@ -77,7 +90,7 @@ def main() -> None:
             sess2, _ = advance(track, p, sess, controls, K)
             model = hud_model(track, sess2, 0, 0.1, throttle, brake, True, 60.0, 1.0, False)
             t_draw = time.perf_counter()
-            draw_frame(surf, art, sess2, cam, params=p, gt3=gt3, brakes=(brake,))
+            draw_frame(surf, art, sess2, cam, params=p, gt3=gt3, brakes=(brake,), **options)
             draw_hud(surf, model, UI_SCALE, cfg, cache)
             end = time.perf_counter()
             if i >= 0:
@@ -87,8 +100,18 @@ def main() -> None:
         dm, dp = stats(draw_ms)
         fm, fp = stats(frame_ms)
         view = "GT3" if gt3 else "diagnostic"
-        print(f"{view:<12}{mode:<10}{dm:>9.2f}ms{dp:>8.2f}ms"
+        results.append(dict(smooth=path == "smooth", view=view, camera=mode,
+                            draw_mean_ms=dm, draw_p95_ms=dp, frame_mean_ms=fm, frame_p95_ms=fp))
+        print(f"{path:<9}{view:<12}{mode:<10}{dm:>9.2f}ms{dp:>8.2f}ms"
               f"{fm:>10.2f}ms{fp:>9.2f}ms{np.mean(chunks):>8.1f}")
+
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        report = dict(size=[W, H], frames=N_CAMERAS, warmup_frames=20, results=results)
+        args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if "legacy" not in modes:
+        pygame.quit()
+        return
 
     # breakdown of the drawing in one typical frame
     sess = make_session(track, p, 500.0, 0.0, 0.0, SPEED)
@@ -103,7 +126,7 @@ def main() -> None:
         "minimap": lambda: draw_minimap(surf, art, sess.state),
         "hud": lambda: draw_hud(surf, model, UI_SCALE, cfg, cache),
     }
-    print("\ndiagnostic breakdown (s = 500 m, north up, mean of 200):")
+    print("\nlegacy diagnostic breakdown (s = 500 m, north up, mean of 200):")
     for name, fn in parts.items():
         fn()
         t0 = time.perf_counter()

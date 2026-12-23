@@ -64,7 +64,33 @@ class GT3:
             self.size += cost
         return image
 
-    def draw(self, surface, cam, state, params, length, brakes):
+    def _smooth(self, surface, x, y, angle, length, braking):
+        # Prepare levels at the exact 7:15 artwork ratio. Keep the 79–81 px
+        # zoom sequence on one level and share the legacy LRU byte budget.
+        samples = 4
+        target = samples * length
+        source = self.images[int(braking)]
+        for level in (120, 240, 480):
+            if target <= level < source.get_height():
+                source = self.scaled(level, braking)
+                break
+
+        # Avoid rotozoom's separate axis-aligned scaler, which rounds both
+        # dimensions independently at zero degrees.
+        rotated = pygame.transform.rotozoom(source, angle or 0.001, target / source.get_height())
+        w, h = rotated.get_size()
+        left = round(x * samples - w / 2)
+        top = round(y * samples - h / 2)
+        # Align the padded tile to the screen grid before box filtering.
+        dx, dy = left % samples + samples, top % samples + samples
+        size = ((w + dx - 1) // samples + 2, (h + dy - 1) // samples + 2)
+        tile = pygame.Surface((size[0] * samples, size[1] * samples), pygame.SRCALPHA)
+        tile.blit(rotated, (dx, dy), special_flags=pygame.BLEND_PREMULTIPLIED)
+        pos = ((left - dx) // samples, (top - dy) // samples)
+        surface.blit(pygame.transform.smoothscale(tile, size), pos,
+                     special_flags=pygame.BLEND_PREMULTIPLIED)
+
+    def draw(self, surface, cam, state, params, length, brakes, *, smooth=False):
         if not self.load():
             return False
         if brakes is not None and len(brakes) != len(state):
@@ -74,8 +100,13 @@ class GT3:
             psi = car[st.PSI]
             x, y = world_to_screen(cam, car[st.X] + offset * math.cos(psi),
                                    car[st.Y] + offset * math.sin(psi))
-            image = self.scaled(round(length), brakes is not None and brakes[i] > 0)
-            rotated = pygame.transform.rotate(image, math.degrees(psi - cam.phi) - 90)
+            braking = brakes is not None and brakes[i] > 0
+            angle = math.degrees(psi - cam.phi) - 90
+            if smooth:
+                self._smooth(surface, x, y, angle, length, braking)
+                continue
+            image = self.scaled(round(length), braking)
+            rotated = pygame.transform.rotate(image, angle)
             rect = rotated.get_rect(center=(round(x), round(y)))
             surface.blit(rotated, rect, special_flags=pygame.BLEND_PREMULTIPLIED)
         return True

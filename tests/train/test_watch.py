@@ -183,6 +183,7 @@ def test_view_and_physical_brake(ring, monkeypatch):
     pedals = iter([-0.5, 0.0, -0.5])
 
     def record(*args, gt3, brakes, **kwargs):
+        assert kwargs["smooth"]
         frames.append((gt3, tuple(brakes)))
 
     monkeypatch.setattr("racing.train.watch.draw_frame", record)

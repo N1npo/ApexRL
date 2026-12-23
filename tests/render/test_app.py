@@ -58,6 +58,39 @@ def _app(track, inputs, session=None):
     return ManualDriving(track, P, surf, inputs, session=session, wall_clock=FakeClock(), drive_cfg=DCFG)
 
 
+@pytest.mark.parametrize("size", [(1600, 900), (1280, 720)])
+def test_native_overlays_and_shared_track(track, size):
+    from racing.render import draw, hud
+    from racing.render.camera import HEADING_UP, NORTH_UP, follow, world_to_screen
+
+    inputs = Script()
+    driver = ManualDriving(track, P, pygame.Surface(size), inputs, wall_clock=FakeClock())
+    inputs.press(Action.PAUSE)
+    driver.frame()
+    for mode in (HEADING_UP, NORTH_UP):
+        if driver.camera.mode != mode:
+            inputs.press(Action.CAMERA)
+            driver.frame()
+        car = driver.session.state[0]
+        driver.camera = follow(driver.camera, car, driver.rcfg, float("inf"))
+        for gt3 in (True, False):
+            if driver.gt3 != gt3:
+                inputs.press(Action.VIEW)
+            driver.frame()
+            assert driver.paused and driver.gt3 == gt3 and driver.camera.mode == mode
+            expected = pygame.Surface(size)
+            expected.fill(driver.rcfg.background)
+            draw.draw_track(expected, driver.art, driver.camera, smooth=True)
+            draw.draw_minimap(expected, driver.art, driver.session.state)
+            hud.draw_hud(expected, driver.hud, driver.ui_scale, driver.rcfg)
+            # Only the car should differ from a native-resolution overlay on the track.
+            x, y = world_to_screen(driver.camera, car[st.X], car[st.Y])
+            rect = pygame.Rect(0, 0, 120, 120)
+            rect.center = round(x), round(y)
+            expected.blit(driver.surface, rect, rect)
+            np.testing.assert_array_equal(draw.frame_array(driver.surface), draw.frame_array(expected))
+
+
 def test_view_and_applied_brake(track, monkeypatch):
     from racing.render import app, draw
 
@@ -67,6 +100,7 @@ def test_view_and_applied_brake(track, monkeypatch):
     color = draw.wheel_color
 
     def record(*args, gt3, brakes, **kwargs):
+        assert kwargs["smooth"]
         frames.append((gt3, tuple(brakes)))
         draw.draw_frame(*args, gt3=gt3, brakes=brakes, **kwargs)
 
