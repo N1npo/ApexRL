@@ -9,7 +9,9 @@ import pytest
 from racing.env import EnvConfig, core
 from racing.physics import CarParams, state as st
 from racing.render.camera import Camera
+from racing.render.dashboard import Dashboard
 from racing.render.draw import TrackArt, draw_frame
+from racing.render.hud import hud_model
 from racing.track import stadium
 from tests.env.helpers import start
 
@@ -34,7 +36,9 @@ def test_render_preserves_rollout(monkeypatch, gt3, smooth):
         return session, crossings
 
     monkeypatch.setattr(core, "advance", record_advance)
-    surface = pygame.Surface((400, 300))
+    surface = pygame.Surface((1280, 720) if smooth else (400, 300))
+    panel = Dashboard(surface, 1.0, "stadium")
+    panel.reset(rendered.session, params, 0)
     art = TrackArt(track)
     crossed = False
     for tick in range(cfg.limit_ticks):
@@ -44,15 +48,21 @@ def test_render_preserves_rollout(monkeypatch, gt3, smooth):
         actual = rendered.step(action.copy(), autoreset=False)
         session = rendered.session
         car = session.state[0]
-        camera = Camera(car[st.X], car[st.Y], 0.0, 20.0, *surface.get_size())
+        size = panel.layout.world.size if smooth else surface.get_size()
+        camera = Camera(car[st.X], car[st.Y], 0.0, 20.0, *size)
         options = dict(gt3=True, brakes=rendered.pedals[:, 1]) if gt3 else {}
-        draw_frame(surface, art, session, camera, steer=rendered.u * params.delta_max,
-                   params=params, smooth=smooth, **options)
+        draw_frame(panel.world, art, session, camera, steer=rendered.u * params.delta_max,
+                   params=params, smooth=smooth, minimap=not smooth, **options)
+        if smooth:
+            panel.sample(session, params, 0, rendered.u[0], rendered.u[0] * params.delta_max,
+                         *rendered.pedals[0])
+            hud = hud_model(track, session, 0, rendered.u[0], *rendered.pedals[0], False, 60., 1., False)
+            panel.draw(art, session.state, hud)
         if gt3 and tick == 0:
-            scheme = pygame.Surface(surface.get_size())
+            scheme = pygame.Surface(panel.world.get_size())
             draw_frame(scheme, art, session, camera, steer=rendered.u * params.delta_max,
-                       params=params, smooth=smooth)
-            assert not np.array_equal(pygame.surfarray.array3d(surface), pygame.surfarray.array3d(scheme))
+                       params=params, smooth=smooth, minimap=not smooth)
+            assert not np.array_equal(pygame.surfarray.array3d(panel.world), pygame.surfarray.array3d(scheme))
 
         for field in fields(session):
             np.testing.assert_equal(getattr(session, field.name), getattr(baseline.session, field.name),

@@ -39,6 +39,8 @@ class Camera:
     zoom: float = 1.0
     # Zoom events can arrive while following is paused.
     car_position: tuple[float, float] | None = None
+    # Protect the car from the interactive HUD at high manual zoom.
+    vertical_inset: int = 0
 
 
 def world_to_screen(cam: Camera, x, y):
@@ -81,7 +83,7 @@ def _limit_offset(cam: Camera, cfg: RenderConfig) -> Camera:
     c, s = math.cos(cam.phi), math.sin(cam.phi)
     radius = math.hypot(cfg.body_length, cfg.body_width) / 2
     factor = 1.0
-    for offset, size in ((c * dx + s * dy, cam.W), (-s * dx + c * dy, cam.H)):
+    for offset, size in ((c * dx + s * dy, cam.W), (-s * dx + c * dy, cam.H - 2 * cam.vertical_inset)):
         limit = max(0.0, size / (2 * cam.scale) - radius)
         if abs(offset) > limit:
             factor = min(factor, limit / abs(offset))

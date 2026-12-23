@@ -1,7 +1,7 @@
 """Benchmark of frame drawing on the technical track at 1600 x 900 (design D14 of add-render).
 
 Compare diagnostic and GT3 in both camera modes over the same 200 centerline
-poses, varying zoom and brake after 20 warm-up frames. Draw includes the HUD.
+poses, varying zoom and controls after 20 warm-up frames. Draw includes the dashboard.
 Full frame also includes 17 physics steps and HUD model construction, without
 display.flip. Mean targets are 6 ms for drawing and 16.7 ms for a full frame.
 
@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from racing.physics import CarParams, make_controls  # noqa: E402
 from racing.render.camera import HEADING_UP, NORTH_UP, Camera, follow  # noqa: E402
 from racing.render.config import RenderConfig  # noqa: E402
+from racing.render.dashboard import Dashboard  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
 from racing.render.hud import TextCache, draw_hud, hud_model  # noqa: E402
 from racing.sim import advance, make_session  # noqa: E402
@@ -67,6 +68,7 @@ def main() -> None:
     art = TrackArt(track, cfg)
     t_art = (time.perf_counter() - t0) * 1e3
     surf = pygame.Surface((W, H))
+    panel = Dashboard(surf, UI_SCALE, "technical")
     cache = TextCache(cfg.hud_cache_size)
     s_all = np.arange(N_CAMERAS) * track.L / N_CAMERAS
 
@@ -79,19 +81,23 @@ def main() -> None:
         draw_ms, frame_ms, chunks = [], [], []
         for i in range(-20, N_CAMERAS):
             throttle, brake = (0.0, 0.15) if i % 2 else (0.5, 0.0)
-            controls = make_controls(1, throttle=throttle, brake=brake)
+            u = float(.5 * np.sin(.12 * i))
+            delta = u * p.delta_max
+            controls = make_controls(1, throttle=throttle, brake=brake, steer=delta)
             sess = make_session(track, p, s_all[i], 0.0, 0.0, SPEED)
-            sess = replace(sess, steps=np.array([1000 * (i + 20) + 12345]))
+            sess = replace(sess, steps=np.array([K * (i + 20) + 12345]))
             zoom = 1.0 + (cfg.zoom_max - 1.0) * (i % 50) / 49
-            cam = Camera(0.0, 0.0, 0.0, 1.0, W, H, mode=mode, zoom=zoom)
+            cam = replace(panel.camera(sess.state[0]), mode=mode, zoom=zoom)
             cam = follow(cam, sess.state[0], cfg, 1e3)
 
             t0 = time.perf_counter()
             sess2, _ = advance(track, p, sess, controls, K)
-            model = hud_model(track, sess2, 0, 0.1, throttle, brake, True, 60.0, 1.0, False)
+            panel.sample(sess2, p, 0, u, delta, throttle, brake)
+            model = hud_model(track, sess2, 0, u, throttle, brake, True, 60.0, 1.0, False)
             t_draw = time.perf_counter()
-            draw_frame(surf, art, sess2, cam, params=p, gt3=gt3, brakes=(brake,), **options)
-            draw_hud(surf, model, UI_SCALE, cfg, cache)
+            draw_frame(panel.world, art, sess2, cam, steer=(delta,), params=p, gt3=gt3,
+                       brakes=(brake,), minimap=False, **options)
+            panel.draw(art, sess2.state, model)
             end = time.perf_counter()
             if i >= 0:
                 draw_ms.append((end - t_draw) * 1e3)
@@ -107,7 +113,7 @@ def main() -> None:
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        report = dict(size=[W, H], frames=N_CAMERAS, warmup_frames=20, results=results)
+        report = dict(size=[W, H], dashboard=True, frames=N_CAMERAS, warmup_frames=20, results=results)
         args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     if "legacy" not in modes:
         pygame.quit()

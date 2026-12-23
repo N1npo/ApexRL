@@ -37,9 +37,10 @@ from racing.env import EnvConfig, RaceEnvCore  # noqa: E402
 from racing.env.core import ACTION_DIM, OFF, REASONS, SPIN, STOP  # noqa: E402
 from racing.physics import CarParams  # noqa: E402
 from racing.physics import state as st  # noqa: E402
-from racing.render.camera import Camera, follow, toggle_mode, zoom  # noqa: E402
+from racing.render.camera import follow, toggle_mode, zoom  # noqa: E402
 from racing.render.clock import RtMeter  # noqa: E402
 from racing.render.config import DriveConfig, RenderConfig  # noqa: E402
+from racing.render.dashboard import Dashboard  # noqa: E402
 from racing.render.devices import KEY_ACTIONS, Action  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
 from racing.render.hud import HudModel, TextCache, draw_hud, fmt_lap, hud_model  # noqa: E402
@@ -75,6 +76,7 @@ class AgentViewer:
         render_cfg: RenderConfig | None = None,
         ui_scale: float = 1.0,
         run_name: str = "",
+        track_name: str = "TRACK",
         checkpoint: str = "",
         reference: float | None = None,
         fps: float = 60.0,
@@ -84,6 +86,8 @@ class AgentViewer:
         self.track, self.params, self.policy, self.surface = track, params, policy, surface
         self.core = RaceEnvCore(track, params, 1, env_cfg)
         self.T = self.core.cfg.T
+        # Dashboard only. Advance in simulation time, independent of presentation FPS.
+        self._input_gain = -np.expm1(-self.T / np.array([0.100, 0.060, 0.060]))
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
         self.art = TrackArt(track, self.rcfg)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
@@ -102,11 +106,11 @@ class AgentViewer:
         self.end_left = 0.0
         self.laps: list[tuple[float, bool]] = []    # laps of the current drive since the start line
         self.hud: HudModel | None = None
+        self.dashboard = Dashboard(surface, ui_scale, track_name)
         self.core.reset(seed=0)           # as racing.env.evaluate
         self._start()
         car = self.core.session.state[CAR]
-        W, H = surface.get_size()
-        self.camera = follow(Camera(float(car[st.X]), float(car[st.Y]), 0.0, 1.0, W, H), car, self.rcfg, math.inf)
+        self.camera = follow(self.dashboard.camera(car), car, self.rcfg, math.inf)
         self.draw_state = self.core.session.state.copy()
         self._last = wall_clock()
 
@@ -120,16 +124,25 @@ class AgentViewer:
         """Standing start on the start line; the session keeps the last and the best lap."""
         mask = np.ones(1, dtype=bool)
         self.obs = self.core.reset_cars(mask, 0.0, 0.0, 0.0, 0.0)
+        self.dashboard.reset(self.core.session, self.params, CAR)
         self.prev = self.core.session.state.copy()
+        self._inputs = np.array([self.core.u[CAR], *self.core.pedals[CAR]])
+        self._prev_inputs = self._inputs
         self.acc = 0.0
         self.reason = None
         self.laps = []
 
     def _tick(self) -> None:
         self.prev = self.core.session.state.copy()
+        self._prev_inputs = self._inputs
         a = np.asarray(self.policy(self.obs[0:1]), dtype=np.float64).reshape(1, ACTION_DIM)
         self.obs, _, _, _, info = self.core.step(a, autoreset=False)
         self.ticks += 1
+        u = self.core.u[CAR]
+        applied = np.array([u, *self.core.pedals[CAR]])
+        self._inputs = self._prev_inputs + self._input_gain * (applied - self._prev_inputs)
+        self.dashboard.sample(self.core.session, self.params, CAR, u, u * self.params.delta_max,
+                              *self.core.pedals[CAR])
         if np.isfinite(info["lap_time"][CAR]):
             self.laps.append((float(info["lap_time"][CAR]), bool(info["lap_valid"][CAR])))
         code = int(info["reason"][CAR])
@@ -167,11 +180,15 @@ class AgentViewer:
         return out
 
     # --- drawing ---
+    @property
+    def _display_alpha(self) -> float:
+        return 1.0 if self.reason is not None else min(max(self.acc / self.T, 0.0), 1.0)
+
     def _interpolated(self) -> np.ndarray:
         cur = self.core.session.state
         if self.reason is not None:
             return cur.copy()
-        alpha = min(max(self.acc / self.T, 0.0), 1.0)
+        alpha = self._display_alpha
         out = cur.copy()
         for i in (st.X, st.Y):
             out[:, i] = self.prev[:, i] + alpha * (cur[:, i] - self.prev[:, i])
@@ -188,10 +205,15 @@ class AgentViewer:
         if self.reference is not None:
             lines.append(f"REF {fmt_lap(self.reference)}")
         if self.laps:
-            lines.append("  ".join(f"L{i + 1} {fmt_lap(t)}{'' if v else '*'}" for i, (t, v) in enumerate(self.laps[-4:])))
+            lines.append(self._lap_summary())
         if self.reason is not None:
             lines.append(f"{_END_TEXT.get(self.reason, self.reason.upper())} ({self.reason}) - restart in {max(self.end_left, 0.0):.1f} s")
         return lines
+
+    def _lap_summary(self) -> str:
+        first = max(1, len(self.laps) - 3)
+        return "  ".join(f"L{i} {fmt_lap(t)}{'' if valid else '*'}"
+                         for i, (t, valid) in enumerate(self.laps[-4:], first))
 
     def _draw_overlay(self) -> None:
         c = self.rcfg
@@ -242,16 +264,28 @@ class AgentViewer:
         self.camera = follow(self.camera, self.draw_state[CAR], self.rcfg, wall_dt)
         steer = np.array([self.core.u[CAR] * self.params.delta_max])
         draw_frame(
-            self.surface, self.art, session, self.camera, steer,
+            self.dashboard.world, self.art, session, self.camera, steer,
             params=self.params, gt3=self.gt3, brakes=self.core.pedals[:, 1], smooth=True,
+            minimap=self.dashboard.layout is None,
         )
         hud = hud_model(
             self.track, self.core.session, CAR, float(self.core.u[CAR]), float(self.core.pedals[CAR, 0]),
             float(self.core.pedals[CAR, 1]), False, self.fps, self.rt.ratio(), self.paused,
         )
         self.hud = replace(hud, assist="AGENT")
-        draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
-        self._draw_overlay()
+        if self.dashboard.layout is None:
+            draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
+            self._draw_overlay()
+        else:
+            inputs = self._prev_inputs + self._display_alpha * (self._inputs - self._prev_inputs)
+            self.dashboard.draw(
+                self.art, self.draw_state, self.hud, run_name=self.run_name, checkpoint=self.checkpoint,
+                alpha=self._display_alpha,
+                inputs=inputs, tyre_delta=inputs[0] * self.params.delta_max,
+                reference=f"REF {fmt_lap(self.reference)}" if self.reference is not None else "",
+                laps=self._lap_summary() if self.laps else "",
+                message=self.overlay_lines()[-1] if self.reason is not None else "",
+            )
         if self.present is not None:
             self.present()
         if self.limit is not None:
@@ -340,7 +374,8 @@ def main(argv=None) -> int:
             run.track, run.params, run.env_cfg, as_policy(run.model), screen,
             present=present, limit=limit,
             speed=args.speed, end_pause=args.end_pause, ui_scale=scale,
-            run_name=run.name, checkpoint=run.checkpoint.name, reference=t_ref, fps=args.fps,
+            run_name=run.name, track_name=run.train_cfg.track, checkpoint=run.checkpoint.name,
+            reference=t_ref, fps=args.fps,
         )
         viewer.run(args.max_frames)
     except _WindowClosed:

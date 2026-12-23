@@ -64,6 +64,7 @@ def main(argv=None) -> int:
             present=pygame.display.flip,
             limit=lambda: frame_cap.tick(cfg.fps),
             drive_cfg=cfg,
+            track_name=args.track,
             ui_scale=scale,
         )
         app.run(args.max_frames)

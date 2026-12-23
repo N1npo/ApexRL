@@ -60,11 +60,16 @@ def _app(track, inputs, session=None):
 
 @pytest.mark.parametrize("size", [(1600, 900), (1280, 720)])
 def test_native_overlays_and_shared_track(track, size):
-    from racing.render import draw, hud
+    from racing.render import draw
+    from racing.render.dashboard import Dashboard
     from racing.render.camera import HEADING_UP, NORTH_UP, follow, world_to_screen
 
     inputs = Script()
     driver = ManualDriving(track, P, pygame.Surface(size), inputs, wall_clock=FakeClock())
+    expected = pygame.Surface(size)
+    panel = Dashboard(expected, 1.0, "TRACK")
+    assert panel.layout is not None
+    assert (driver.camera.W, driver.camera.H) == panel.layout.world.size
     inputs.press(Action.PAUSE)
     driver.frame()
     for mode in (HEADING_UP, NORTH_UP):
@@ -78,17 +83,42 @@ def test_native_overlays_and_shared_track(track, size):
                 inputs.press(Action.VIEW)
             driver.frame()
             assert driver.paused and driver.gt3 == gt3 and driver.camera.mode == mode
-            expected = pygame.Surface(size)
-            expected.fill(driver.rcfg.background)
-            draw.draw_track(expected, driver.art, driver.camera, smooth=True)
-            draw.draw_minimap(expected, driver.art, driver.session.state)
-            hud.draw_hud(expected, driver.hud, driver.ui_scale, driver.rcfg)
+            # Independent, tightly packed reference catches pitch-dependent AA artefacts.
+            viewport = pygame.Surface(panel.layout.world.size)
+            viewport.fill(driver.rcfg.background)
+            draw.draw_track(viewport, driver.art, driver.camera, smooth=True)
+            expected.blit(viewport, panel.layout.world)
+            panel.reset(driver.session, P, 0)
+            panel.draw(driver.art, driver.session.state, driver.hud)
             # Only the car should differ from a native-resolution overlay on the track.
             x, y = world_to_screen(driver.camera, car[st.X], car[st.Y])
             rect = pygame.Rect(0, 0, 120, 120)
-            rect.center = round(x), round(y)
+            rect.center = round(x) + panel.layout.world.x, round(y) + panel.layout.world.y
             expected.blit(driver.surface, rect, rect)
             np.testing.assert_array_equal(draw.frame_array(driver.surface), draw.frame_array(expected))
+
+
+@pytest.mark.parametrize("action", [Action.RECOVER, Action.RESTART])
+def test_dashboard_applied_controls(track, action):
+    inputs = Script(throttle=0.8, x=1)
+    driver = ManualDriving(track, P, pygame.Surface((1280, 720)), inputs,
+                           wall_clock=FakeClock(), track_name="technical")
+    driver.frame()
+    panel = driver.dashboard
+    applied = panel.readings
+    assert applied.throttle == .8 and applied.u == driver.u > 0
+    assert applied.delta == driver.delta
+    inputs.cmd = Command(0, .6, -1)
+    inputs.press(Action.PAUSE, Action.VIEW, Action.ASSIST)
+    driver.frame()
+    assert driver.last_k == 0 and panel.readings is applied
+    assert driver.hud.throttle == .8 and driver.hud.brake == 0
+    inputs.press(action)
+    driver.frame()
+    reset = panel.readings
+    assert reset.u == reset.delta == reset.throttle == reset.brake == 0
+    assert reset.slip == (0,) * 4
+    assert panel.track_name == "TECHNICAL"
 
 
 def test_view_and_applied_brake(track, monkeypatch):
@@ -242,3 +272,19 @@ def test_quit(track):
     inp2 = Script()
     app2 = _app(track, inp2)
     assert app2.run(max_frames=5) == 5
+
+
+@pytest.mark.parametrize("heading", [0.0, .74, np.pi / 2])
+@pytest.mark.parametrize("zoom", [1., 4.])
+def test_dashboard_clearance(track, heading, zoom):
+    from racing.render.camera import HEADING_UP, NORTH_UP, follow, world_to_screen
+
+    driver = ManualDriving(track, P, pygame.Surface((1280, 720)), Script(), wall_clock=FakeClock())
+    car = driver.session.state[0].copy()
+    car[st.PSI], car[st.VX] = heading, 60.
+    for mode in (HEADING_UP, NORTH_UP):
+        cam = follow(replace(driver.camera, mode=mode, zoom=zoom), car, driver.rcfg, 100.)
+        x, y = world_to_screen(cam, car[st.X], car[st.Y])
+        radius = np.hypot(driver.rcfg.body_length, driver.rcfg.body_width) * cam.scale / 2
+        assert radius <= x <= cam.W - radius
+        assert 90 <= y - radius and y + radius <= cam.H - 90

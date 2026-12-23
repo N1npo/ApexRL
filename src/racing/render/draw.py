@@ -84,6 +84,7 @@ class TrackArt:
         self.mark_mid = self.marks.mean(axis=1)
         self.mark_half = 0.5 * np.hypot(x1 - x0, y1 - y0)
         self._minimaps: dict[tuple[int, int], Minimap] = {}
+        self._dashboard_map: Minimap | None = None
 
     # --- visibility ---
     def view_radius(self, cam: Camera) -> float:
@@ -115,18 +116,39 @@ class TrackArt:
     def _make_minimap(self, W: int, H: int) -> Minimap:
         c = self.cfg
         side = max(int(c.minimap_frac * min(W, H)), 4 * c.minimap_pad_px)
-        inner = side - 2 * c.minimap_pad_px
+        rect = (W - c.minimap_pad_px - side, c.minimap_pad_px, side, side)
+        mm = self._fit_map(rect, c.minimap_pad_px)
+        mm.surface.fill(c.minimap_bg)
+        tr = self.track
+        lx = mm.ox + (tr.x - mm.x0) * mm.k
+        ly = mm.oy - (tr.y - mm.y0) * mm.k
+        pygame.draw.lines(mm.surface, c.minimap_line, True, np.stack([lx, ly], 1).tolist(), c.minimap_line_px)
+        return mm
+
+    def _fit_map(self, rect: tuple[int, int, int, int], pad: int) -> Minimap:
+        w, h = rect[2:]
+        iw, ih = w - 2 * pad, h - 2 * pad
         tr = self.track
         xmin, xmax, ymin, ymax = tr.x.min(), tr.x.max(), tr.y.min(), tr.y.max()
-        k = inner / max(xmax - xmin, ymax - ymin)
-        ox = c.minimap_pad_px + 0.5 * (inner - (xmax - xmin) * k)
-        oy = c.minimap_pad_px + inner - 0.5 * (inner - (ymax - ymin) * k)
-        surf = pygame.Surface((side, side))
-        surf.fill(c.minimap_bg)
-        mm = Minimap(surf, (W - c.minimap_pad_px - side, c.minimap_pad_px, side, side), xmin, ymin, k, ox, oy)
-        lx = ox + (tr.x - xmin) * k
-        ly = oy - (tr.y - ymin) * k
-        pygame.draw.lines(surf, c.minimap_line, True, np.stack([lx, ly], 1).tolist(), c.minimap_line_px)
+        k = min(iw / (xmax - xmin), ih / (ymax - ymin))
+        ox = pad + 0.5 * (iw - (xmax - xmin) * k)
+        oy = pad + ih - 0.5 * (ih - (ymax - ymin) * k)
+        return Minimap(pygame.Surface((w, h)), rect, xmin, ymin, k, ox, oy)
+
+    def dashboard_map(self, w: int, h: int) -> Minimap:
+        """Cache the supersampled contour in panel-local coordinates."""
+        mm = self._dashboard_map
+        if mm is not None and mm.surface.get_size() == (w, h):
+            return mm
+        side = min(w, h)
+        pad = min(side // 2, max(3, round(side * 0.065)))
+        mm = self._fit_map((0, 0, w, h), pad)
+        large = pygame.Surface((4 * w, 4 * h))
+        large.fill("#0e0e10")
+        points = np.column_stack(mm.to_screen(self.track.x, self.track.y)) * 4
+        pygame.draw.lines(large, "white", True, points.tolist(), max(5, round(side / 14)))
+        pygame.transform.smoothscale(large, (w, h), mm.surface)
+        self._dashboard_map = mm
         return mm
 
 
@@ -290,6 +312,23 @@ def draw_minimap(surface, art: TrackArt, state: np.ndarray) -> None:
         pygame.draw.circle(surface, c.car_colors[i % len(c.car_colors)], (float(sx[i]), float(sy[i])), c.minimap_marker_px)
 
 
+def draw_dashboard_map(surface: pygame.Surface, rect: pygame.Rect, art: TrackArt, state: np.ndarray) -> None:
+    """Draw the track inside the content bounds, with car zero on top."""
+    if rect.width <= 0 or rect.height <= 0:
+        return
+    panel = surface.subsurface(rect)
+    mm = art.dashboard_map(*rect.size)
+    panel.blit(mm.surface, (0, 0))
+    sx, sy = mm.to_screen(state[:, st.X], state[:, st.Y])
+    radius = max(2, round(min(rect.size) / 23))
+    for i in reversed(range(len(state))):
+        center = (round(sx[i]), round(sy[i]))
+        if i == 0:
+            pygame.draw.circle(panel, "#ff1008", center, radius)
+        else:
+            pygame.draw.circle(panel, "#38caff", center, max(1, radius - 2))
+
+
 # --------------------------------------------------------------------------- frame
 def draw_frame(
     surface: pygame.Surface,
@@ -303,6 +342,7 @@ def draw_frame(
     smooth: bool = False,
     params: CarParams | None = None,
     clip: bool = True,
+    minimap: bool = True,
 ) -> None:
     """Paint one frame: background, track, cars (``steer`` (N,) rad turns the front wheels), minimap.
 
@@ -317,7 +357,8 @@ def draw_frame(
     if not (gt3 and length >= art.cfg.min_car_px
             and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth)):
         draw_cars(surface, camera, session.state, p, art.cfg, steer)
-    draw_minimap(surface, art, session.state)
+    if minimap:
+        draw_minimap(surface, art, session.state)
 
 
 def frame_array(surface: pygame.Surface) -> np.ndarray:

@@ -22,11 +22,12 @@ from racing.physics import state as st
 from racing.sim import Session, advance, make_session, recover, restart
 from racing.track import Track
 
-from .camera import Camera, follow, toggle_mode, zoom
+from .camera import follow, toggle_mode, zoom
 from .clock import FrameClock, RtMeter
 from .config import DriveConfig, RenderConfig
 from .controls import rate_limit, steer_angle
 from .devices import Action, Command
+from .dashboard import Dashboard
 from .draw import TrackArt, draw_frame
 from .hud import HudModel, TextCache, draw_hud, hud_model
 
@@ -56,6 +57,7 @@ class ManualDriving:
         drive_cfg: DriveConfig | None = None,
         ui_scale: float = 1.0,
         assist: bool = True,
+        track_name: str = "TRACK",
     ) -> None:
         self.track, self.params, self.surface, self.inputs = track, params, surface, inputs
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
@@ -63,9 +65,10 @@ class ManualDriving:
         self.session = session if session is not None else make_session(track, params, 0.0, 0.0, 0.0, 0.0)
         self.art = TrackArt(track, self.rcfg)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
-        W, H = surface.get_size()
+        self.dashboard = Dashboard(surface, ui_scale, track_name)
+        self.dashboard.reset(self.session, params, CAR)
         car = self.session.state[CAR]
-        self.camera = follow(Camera(float(car[st.X]), float(car[st.Y]), 0.0, 1.0, W, H), car, self.rcfg, math.inf)
+        self.camera = follow(self.dashboard.camera(car), car, self.rcfg, math.inf)
         self.clock = FrameClock(self.session.dt, self.dcfg.k_max)
         self.rt = RtMeter(self.dcfg.rt_window)
         self.wall_clock = wall_clock
@@ -91,14 +94,12 @@ class ManualDriving:
         mask[CAR] = True
         if action == Action.GEAR:
             self.gear_pending = True
-        elif action == Action.RECOVER:
-            self.session = recover(self.track, self.params, self.session, mask)
+        elif action in (Action.RECOVER, Action.RESTART):
+            reset = recover if action == Action.RECOVER else restart
+            self.session = reset(self.track, self.params, self.session, mask)
             self.brakes[CAR] = 0.0
             self.u = 0.0
-        elif action == Action.RESTART:
-            self.session = restart(self.track, self.params, self.session, mask)
-            self.brakes[CAR] = 0.0
-            self.u = 0.0
+            self.dashboard.reset(self.session, self.params, CAR)
         elif action == Action.PAUSE:
             self.paused = not self.paused
         elif action == Action.PAUSE_ON:
@@ -141,6 +142,7 @@ class ManualDriving:
             )
             self.session, _ = advance(self.track, self.params, self.session, controls, k)
             self.brakes[CAR] = cmd.brake
+            self.dashboard.sample(self.session, self.params, CAR, self.u, self.delta, cmd.throttle, cmd.brake)
             self.gear_pending = False
         if not self.paused:
             self.rt.add(dt_sim, wall_dt)
@@ -151,16 +153,21 @@ class ManualDriving:
 
         self.camera = follow(self.camera, self.session.state[CAR], self.rcfg, wall_dt)
         steer = np.zeros(self.session.n)
-        steer[CAR] = self.delta
+        applied = self.dashboard.readings
+        steer[CAR] = applied.delta
         draw_frame(
-            self.surface, self.art, self.session, self.camera, steer,
+            self.dashboard.world, self.art, self.session, self.camera, steer,
             params=self.params, gt3=self.gt3, brakes=self.brakes, smooth=True,
+            minimap=self.dashboard.layout is None,
         )
         self.hud = hud_model(
-            self.track, self.session, CAR, self.u, cmd.throttle, cmd.brake,
+            self.track, self.session, CAR, applied.u, applied.throttle, applied.brake,
             self.assist, self.fps, self.rt.ratio(), self.paused,
         )
-        draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
+        if self.dashboard.layout is None:
+            draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
+        else:
+            self.dashboard.draw(self.art, self.session.state, self.hud)
         if self.present is not None:
             self.present()
         if self.limit is not None:

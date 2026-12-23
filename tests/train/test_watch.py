@@ -77,7 +77,7 @@ def make_viewer(track, policy=None, holder=None, frame_dt=0.05, speed=1.0, **kw)
         policy, holder = lane_policy(20.0)
     events = Events()
     v = AgentViewer(
-        track, P, CFG, policy, pygame.Surface((320, 240)),
+        track, P, CFG, policy, pygame.Surface(kw.pop("size", (320, 240))),
         events=events, wall_clock=kw.pop("wall_clock", FakeClock(frame_dt)), speed=speed,
         run_name="smoke", checkpoint="best.zip",
         reference=62.0, **kw,
@@ -91,6 +91,54 @@ def test_starts_standing_on_start_line(tech):
     v, _ = make_viewer(tech)
     s = v.core.session
     assert s.s[0] == pytest.approx(0.0) and s.state[0, st.VX] == 0.0 and bool(s.timed[0])
+
+
+def test_dashboard_tracks_ticks_and_display_position(tech, monkeypatch):
+    from racing.render import draw
+
+    viewer, ev = make_viewer(tech, lambda obs: np.array([[.25, -.5]]), frame_dt=2.5 * T,
+                             size=(1280, 720), track_name="technical")
+    panel = viewer.dashboard
+    samples, positions, wheels, tyres = [], [], [], []
+    monkeypatch.setattr(panel.instruments, 'draw_tyres', lambda surface, rect, slip, delta: tyres.append((slip, delta)))
+    monkeypatch.setattr(panel.instruments, "draw_inputs", lambda surface, rect, *args: wheels.append(args))
+    sample = panel.force.sample
+    draw_map = draw.draw_dashboard_map
+
+    def record(*args):
+        samples.append(args)
+        sample(*args)
+
+    def map_frame(surface, rect, art, state):
+        positions.append(state.copy())
+        draw_map(surface, rect, art, state)
+
+    monkeypatch.setattr(panel.force, "sample", record)
+    monkeypatch.setattr(draw, "draw_dashboard_map", map_frame)
+    viewer.frame()
+    assert viewer.ticks == len(samples) == 2
+    assert [s[0] for s in samples] == pytest.approx([T, 2 * T])
+    gain = 1 - np.exp(-T / np.array([.100, .060, .060]))
+    first = gain * [CFG.steer_rate * T, 0, .15]
+    second = first + gain * (np.array([.25, 0, .15]) - first)
+    assert wheels[-1] == pytest.approx((first + second) / 2)
+    assert tyres[-1][0] == panel.readings.slip
+    assert tyres[-1][1] == pytest.approx(wheels[-1][0] * P.delta_max)
+    assert panel.readings.u == viewer.core.u[0]
+    assert panel.readings.delta == viewer.core.u[0] * P.delta_max
+    assert panel.readings.brake == viewer.core.pedals[0, 1] == .15
+    np.testing.assert_equal(positions[-1], viewer.draw_state)
+    ev.key(pygame.K_p)
+    viewer.frame()
+    assert len(samples) == 2
+    assert wheels[-1] == wheels[-2]
+    assert tyres[-1] == tyres[-2]
+    ev.key(pygame.K_RETURN)
+    viewer.frame()
+    assert wheels[-1] == (0, 0, 0)
+    assert tyres[-1][1] == 0
+    assert samples[-1] == (0, 0, 0)
+    assert panel.readings.u == panel.readings.brake == 0
 
 
 def test_double_speed(tech):
@@ -150,6 +198,7 @@ def test_leaving_shows_reason_and_restarts(ring):
     s = v.core.session
     assert s.s[0] == pytest.approx(0.0) and s.state[0, st.VX] < 1.0 and bool(s.timed[0])
     assert s.best_lap[0] == best
+    assert v.dashboard.readings.throttle == v.dashboard.readings.brake == 0
 
 
 def test_drive_keys_ignored_restart_works(tech):
@@ -280,18 +329,19 @@ def test_lap_times_match_evaluate(ring):
     res = evaluate(core, policy)
     assert res.reason == "done"
 
-    def drive(actions):
+    def drive(actions, size):
         policy, holder = lane_policy(20.0)
 
         def recorded(obs):
             actions.append(policy(obs).copy())
             return actions[-1]
 
-        return make_viewer(ring, recorded, holder, speed=20.0)
+        return make_viewer(ring, recorded, holder, speed=20.0, size=size)
 
     actions, reference = [], []
-    v, events = drive(actions)
-    baseline, _ = drive(reference)
+    v, events = drive(actions, (1280, 720))
+    baseline, _ = drive(reference, (320, 240))
+    assert v.dashboard.layout and baseline.dashboard.layout is None
     for i in range(2000):
         if i in (2, 5):
             events.key(pygame.K_v)
