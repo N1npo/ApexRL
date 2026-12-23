@@ -281,6 +281,7 @@ class AgentViewer:
             self.dashboard.draw(
                 self.art, self.draw_state, self.hud, run_name=self.run_name, checkpoint=self.checkpoint,
                 alpha=self._display_alpha,
+                telemetry_offset=self.acc,
                 inputs=inputs, tyre_delta=inputs[0] * self.params.delta_max,
                 reference=f"REF {fmt_lap(self.reference)}" if self.reference is not None else "",
                 laps=self._lap_summary() if self.laps else "",

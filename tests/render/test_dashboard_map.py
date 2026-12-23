@@ -1,13 +1,45 @@
+from dataclasses import replace
+
 import numpy as np
 import pygame
 import pytest
 
 from racing.physics import CarParams
 from racing.physics import state as st
-from racing.render.camera import Camera
+from racing.render.camera import HEADING_UP, NORTH_UP, Camera, follow, world_to_screen
+from racing.render.config import RenderConfig
+from racing.render.dashboard import Dashboard
 from racing.render.draw import TrackArt, draw_dashboard_map, draw_frame, draw_minimap, frame_array
 from racing.sim import make_session
 from racing.track import circle, stadium, technical
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 900)])
+@pytest.mark.parametrize("mode", [NORTH_UP, HEADING_UP])
+@pytest.mark.parametrize("zoom", [1., 4.])
+def test_dashboard_hairpin_viewport(size, mode, zoom):
+    track = technical()
+    i = np.argmax(np.abs(track.kappa))
+    session = make_session(track, CarParams(), track.s[i], 0., 0., 30.)
+    car = session.state[0]
+    screen = pygame.Surface(size)
+    screen.fill("purple")
+    panel = Dashboard(screen, 1.5, "Technical")
+    world = panel.layout.world
+    cfg = RenderConfig()
+    cam = follow(replace(panel.camera(car), mode=mode, zoom=zoom), car, cfg, 100.)
+    assert (cam.W, cam.H) == world.size
+    assert panel.world.get_pitch() == screen.get_pitch()
+    assert panel.world.get_clip() == pygame.Rect(0, 0, *world.size)
+    x, y = world_to_screen(cam, car[st.X], car[st.Y])
+    radius = np.hypot(cfg.body_length, cfg.body_width) * cam.scale / 2
+    assert radius <= x <= cam.W - radius
+    assert 90 <= y - radius and y + radius <= cam.H - 90
+    draw_frame(panel.world, TrackArt(track), session, cam, minimap=False)
+    pixels = pygame.surfarray.array3d(screen)
+    assert tuple(pixels[round(x), world.top + round(y)]) != pygame.Color("purple")[:3]
+    pixels[:world.right, world.top:world.bottom] = pygame.Color("purple")[:3]
+    assert (pixels == pygame.Color("purple")[:3]).all()
 
 
 @pytest.mark.parametrize("build", [technical, stadium, circle])

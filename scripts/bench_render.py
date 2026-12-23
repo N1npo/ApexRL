@@ -1,7 +1,7 @@
 """Benchmark of frame drawing on the technical track at 1600 x 900 (design D14 of add-render).
 
 Compare diagnostic and GT3 in both camera modes over the same 200 centerline
-poses, varying zoom and controls after 20 warm-up frames. Draw includes the dashboard.
+poses, varying zoom and controls after 20 warm-up frames. Draw includes 20 s of telemetry.
 Full frame also includes 17 physics steps and HUD model construction, without
 display.flip. Mean targets are 6 ms for drawing and 16.7 ms for a full frame.
 
@@ -50,6 +50,16 @@ def stats(ms: list[float]) -> tuple[float, float]:
     return float(a.mean()), float(np.percentile(a, 95))
 
 
+def prime_history(panel, session, params):
+    """Populate one full rolling window before timing each independent mode."""
+    panel.reset(session, params, 0)
+    step = K * session.dt
+    for t in np.arange(step, 20.0, step):
+        pedal = np.cos(t * 1.5)
+        panel.telemetry.sample(t, 145 + 65 * np.sin(t * .75), max(0, pedal),
+                               max(0, -.3 * pedal), .4 * np.sin(2 * t))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["legacy", "smooth", "both"], default="both")
@@ -79,13 +89,16 @@ def main() -> None:
     for mode, gt3, path in product((NORTH_UP, HEADING_UP), (False, True), modes):
         options = {"smooth": path == "smooth"} if supports_mode else {}
         draw_ms, frame_ms, chunks = [], [], []
+        initial = make_session(track, p, 0.0, 0.0, 0.0, SPEED)
+        prime_history(panel, initial, p)
+        start_step = round(20.0 / initial.dt)
         for i in range(-20, N_CAMERAS):
             throttle, brake = (0.0, 0.15) if i % 2 else (0.5, 0.0)
             u = float(.5 * np.sin(.12 * i))
             delta = u * p.delta_max
             controls = make_controls(1, throttle=throttle, brake=brake, steer=delta)
             sess = make_session(track, p, s_all[i], 0.0, 0.0, SPEED)
-            sess = replace(sess, steps=np.array([K * (i + 20) + 12345]))
+            sess = replace(sess, steps=np.array([K * (i + 20) + start_step]))
             zoom = 1.0 + (cfg.zoom_max - 1.0) * (i % 50) / 49
             cam = replace(panel.camera(sess.state[0]), mode=mode, zoom=zoom)
             cam = follow(cam, sess.state[0], cfg, 1e3)
@@ -113,7 +126,8 @@ def main() -> None:
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        report = dict(size=[W, H], dashboard=True, frames=N_CAMERAS, warmup_frames=20, results=results)
+        report = dict(size=[W, H], dashboard=True, telemetry_seconds=20, frames=N_CAMERAS,
+                      warmup_frames=20, results=results)
         args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     if "legacy" not in modes:
         pygame.quit()

@@ -108,17 +108,48 @@ def test_dashboard_applied_controls(track, action):
     applied = panel.readings
     assert applied.throttle == .8 and applied.u == driver.u > 0
     assert applied.delta == driver.delta
+    history = panel.telemetry.data.copy()
+    session = driver.session
+    speed = 3.6 * np.hypot(session.state[0, st.VX], session.state[0, st.VY])
+    np.testing.assert_allclose(history, [
+        [0, 0, 0, 0, 0], [session.steps[0] * session.dt, speed, .8, 0, driver.u],
+    ])
+    plot = driver.surface.subsurface(panel.layout.telemetry)
+    pixels = pygame.surfarray.array3d(plot)
     inputs.cmd = Command(0, .6, -1)
     inputs.press(Action.PAUSE, Action.VIEW, Action.ASSIST)
     driver.frame()
     assert driver.last_k == 0 and panel.readings is applied
     assert driver.hud.throttle == .8 and driver.hud.brake == 0
+    np.testing.assert_array_equal(panel.telemetry.data, history)
+    np.testing.assert_array_equal(pygame.surfarray.array3d(plot), pixels)
     inputs.press(action)
     driver.frame()
     reset = panel.readings
     assert reset.u == reset.delta == reset.throttle == reset.brake == 0
     assert reset.slip == (0,) * 4
     assert panel.track_name == "TECHNICAL"
+    now = driver.session.steps[0] * driver.session.dt
+    np.testing.assert_array_equal(panel.telemetry.data, [[now, 0, 0, 0, 0]])
+
+
+def test_manual_single_pixel_throttle_peak(track):
+    def drive(peak):
+        inputs = Script()
+        clock = iter(np.arange(6) * .001)
+        driver = ManualDriving(track, P, pygame.Surface((1280, 720)), inputs, wall_clock=clock.__next__)
+        for throttle in (0., 0., peak, 0., 0.):
+            inputs.cmd = Command(throttle, 0., 0.)
+            driver.frame()
+        panel = driver.dashboard
+        np.testing.assert_array_equal(panel.telemetry.data[:, 2], [0., 0., 0., peak, 0., 0.])
+        return pygame.surfarray.array3d(driver.surface.subsurface(panel.layout.telemetry))
+
+    # Six samples fit in one column, exercising the dense-history drawing path.
+    peak, flat = drive(1.), drive(0.)
+    w, h = peak.shape[:2]
+    changed = np.any(peak[w // 2:] != flat[w // 2:], axis=2)
+    assert changed.sum(axis=1).max() > h * .15
 
 
 def test_view_and_applied_brake(track, monkeypatch):
@@ -171,6 +202,7 @@ def test_full_throttle_two_seconds(track):
     assert app.session.time[0] == pytest.approx(2.0, abs=1e-3)
     assert app.session.progress[0] > 5.0 and app.session.state[0, st.VX] > 5.0
     assert app.frames == 120
+    assert app.dashboard.layout is None and app.dashboard.telemetry is None
 
 
 def test_gear_change_only_at_standstill(track):

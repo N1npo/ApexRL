@@ -22,23 +22,38 @@ def test_bounds_and_chrome(size, scale):
     bounds = layout(size, scale)
     w, h = size
     world = bounds.world
-    assert world == pygame.Rect(0, round(h * .043), w - round(w * .235), h - round(h * .043))
+    strip = bounds.telemetry
+    assert world.bottom == strip.top == bounds.force.top - bounds.heading
+    assert world.left == strip.left == 0 and world.w == strip.w
+    assert world.union(strip) == pygame.Rect(0, round(h * .043), w - round(w * .235), h - round(h * .043))
     panels = (bounds.track, bounds.tyres, bounds.inputs, bounds.force)
     screen = pygame.Surface(size)
-    for a, b in combinations((world, *panels), 2):
+    for a, b in combinations((world, strip, *panels), 2):
         assert not a.colliderect(b)
     y = world.top
     for rect, fraction in zip(panels, (.19, .25, .29, None)):
         assert screen.get_rect().contains(rect) and rect.w * rect.h > 0
         assert rect.top == y + bounds.heading
-        assert rect.bottom == (y + round(world.h * fraction) if fraction else h)
+        assert rect.bottom == (y + round((h - world.top) * fraction) if fraction else h)
         y = rect.bottom
 
     screen.fill("purple")
     chrome = DashboardChrome(bounds, scale)
+    assert chrome.scale == min(scale, w / 1000, h / 600)
     chrome.draw(screen, replace(HUD, flags=("INVALID", "OFF TRACK", "PAUSED")), "",
                 run_name="run" * 300, checkpoint="model.zip", reference="00:52.525", message="FINISHED")
     assert screen.get_at(world.center) == pygame.Color("purple")
+    assert pygame.mask.from_threshold(screen.subsurface(strip), pygame.Color("purple"),
+                                      (1, 1, 1, 255)).count() == strip.w * strip.h
+    screen.fill("purple", world)
+    chrome.draw(screen, HUD, "")
+    before = pygame.surfarray.array3d(screen.subsurface(world))
+    chrome.draw(screen, replace(HUD, speed="222 km/h", gear="R"), "", message="PAUSED")
+    changed = (pygame.surfarray.array3d(screen.subsurface(world)) != before).any(axis=2)
+    assert changed[:, :world.h // 2].any()
+    badge = round(92 * world.w / 1224)
+    assert changed[:badge, -badge:].any()
+    assert changed[round(1.8 * badge):round(2.4 * badge), -badge:].any()
     for rect in panels:
         assert pygame.mask.from_threshold(screen.subsurface(rect), INK, (1, 1, 1, 255)).count() == rect.w * rect.h
         assert screen.get_at((rect.left + bounds.heading // 2 + bounds.heading // 8,
@@ -54,10 +69,23 @@ def test_timing_and_gear(delta, color):
     chrome.draw(screen, hud, "Technical")
     value = screen.subsurface((1330, 0, 270, 38))
     assert pygame.mask.from_threshold(value, color, (4, 4, 4, 255)).count() > 0
-    gear = screen.subsurface((165, 825, 48, 45))
+    gear = screen.subsurface((165, bounds.world.bottom - 75, 48, 45))
     drive = pygame.image.tostring(gear, "RGB")
     chrome.draw(screen, replace(hud, gear="R"), "Technical")
     assert pygame.image.tostring(gear, "RGB") != drive
+
+def test_status_stays_fixed_when_counter_width_changes():
+    screen = pygame.Surface((1280, 720))
+    bounds = layout(screen.get_size(), 1)
+    chrome = DashboardChrome(bounds, 1)
+    def render(fps, rt):
+        screen.fill("purple")
+        chrome.draw(screen, replace(HUD, fps=fps, rt=rt), "Technical")
+        region = screen.subsurface((bounds.world.right - 530, bounds.world.bottom - 30, 530, 30))
+        return pygame.image.tobytes(region.subsurface((0, 0, 360, 30)), "RGB")
+
+    assert render("FPS 9", "RT x0.90") == render("FPS 120", "RT x10.01")
+
 
 def test_viewer_labels_and_status(monkeypatch):
     surface = pygame.Surface((1000, 600))

@@ -127,10 +127,18 @@ def test_dashboard_tracks_ticks_and_display_position(tech, monkeypatch):
     assert panel.readings.u == viewer.core.u[0]
     assert panel.readings.delta == viewer.core.u[0] * P.delta_max
     assert panel.readings.brake == viewer.core.pedals[0, 1] == .15
+    history = panel.telemetry.data.copy()
+    np.testing.assert_allclose(history[:, [0, 2, 3, 4]], [
+        [0, 0, 0, 0], [T, 0, .15, CFG.steer_rate * T], [2 * T, 0, .15, .25],
+    ])
+    plot = viewer.surface.subsurface(panel.layout.telemetry)
+    pixels = pygame.surfarray.array3d(plot)
     np.testing.assert_equal(positions[-1], viewer.draw_state)
     ev.key(pygame.K_p)
     viewer.frame()
     assert len(samples) == 2
+    np.testing.assert_array_equal(panel.telemetry.data, history)
+    np.testing.assert_array_equal(pygame.surfarray.array3d(plot), pixels)
     assert wheels[-1] == wheels[-2]
     assert tyres[-1] == tyres[-2]
     ev.key(pygame.K_RETURN)
@@ -139,6 +147,28 @@ def test_dashboard_tracks_ticks_and_display_position(tech, monkeypatch):
     assert tyres[-1][1] == 0
     assert samples[-1] == (0, 0, 0)
     assert panel.readings.u == panel.readings.brake == 0
+    np.testing.assert_array_equal(panel.telemetry.data, np.zeros((1, 5)))
+
+
+def test_telemetry_matches_across_frame_rates_and_playback_speeds(tech):
+    def drive(speed, frame_dt, frames):
+        commands = iter([.1, -1., 1.])
+        viewer, _ = make_viewer(tech, lambda obs: np.array([[next(commands), .8]]),
+                                speed=speed, frame_dt=frame_dt, size=(1280, 720))
+        viewer.run(max_frames=frames)
+        assert viewer.ticks == 3
+        panel = viewer.dashboard
+        plot = viewer.surface.subsurface(panel.layout.telemetry)
+        return panel.telemetry.data.copy(), pygame.surfarray.array3d(plot)
+
+    history, pixels = drive(1., T / 2, 6)
+    np.testing.assert_allclose(history[:, 0], [0, T, 2 * T, 3 * T])
+    np.testing.assert_allclose(history[:, 4], [0, .1, -.05, .1])
+    assert history[-1, 1] > 0
+    for speed in (1., 2.):
+        actual, plot = drive(speed, 3 * T / speed, 1)
+        np.testing.assert_array_equal(actual, history)
+        np.testing.assert_array_equal(plot, pixels)
 
 
 def test_double_speed(tech):
@@ -181,7 +211,7 @@ def test_pause(tech):
 
 def test_leaving_shows_reason_and_restarts(ring):
     straight = lambda obs: np.array([[0.0, 0.5]])    # noqa: E731  leaves the ring to the outside
-    v, _ = make_viewer(ring, policy=straight, end_pause=1.0)
+    v, _ = make_viewer(ring, policy=straight, end_pause=1.0, size=(1280, 720))
     best = 42.0                                   # a best lap from an earlier drive
     v.core.session = dataclasses.replace(v.core.session, best_lap=np.array([best]))
     for _ in range(400):
@@ -190,15 +220,20 @@ def test_leaving_shows_reason_and_restarts(ring):
             break
     assert v.reason == "off"
     assert "off" in v.overlay_text().lower()
+    frozen = v.dashboard.telemetry.data.copy()
+    assert frozen[-1, 0] == pytest.approx(v.sim_time)
     waited = 0
     while v.reason is not None and waited < 100:
         v.frame()
         waited += 1
+        if v.reason is not None:
+            np.testing.assert_array_equal(v.dashboard.telemetry.data, frozen)
     assert abs(waited * 0.05 - 1.0) <= 0.05 + 1e-9    # after end_pause of wall time
     s = v.core.session
     assert s.s[0] == pytest.approx(0.0) and s.state[0, st.VX] < 1.0 and bool(s.timed[0])
     assert s.best_lap[0] == best
     assert v.dashboard.readings.throttle == v.dashboard.readings.brake == 0
+    np.testing.assert_array_equal(v.dashboard.telemetry.data, np.zeros((1, 5)))
 
 
 def test_drive_keys_ignored_restart_works(tech):
@@ -352,6 +387,11 @@ def test_lap_times_match_evaluate(ring):
         if len(v.laps) >= 2:
             break
     assert v.laps == baseline.laps
+    assert baseline.dashboard.telemetry is None
+    times = v.dashboard.telemetry.data[:, 0]
+    assert times[0] <= v.sim_time - 20 < times[1] + 1e-9
+    np.testing.assert_allclose(np.diff(times), T)
+    assert times[-1] == pytest.approx(v.sim_time)
     np.testing.assert_array_equal(actions, reference)
     assert v.laps[0] == (res.lap1, res.lap1_valid)
     assert v.laps[1] == (res.lap2, res.lap2_valid)

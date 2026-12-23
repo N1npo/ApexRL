@@ -18,6 +18,7 @@ GREEN = (108, 239, 29)
 @dataclass(frozen=True)
 class DashboardLayout:
     world: pygame.Rect
+    telemetry: pygame.Rect
     track: pygame.Rect
     tyres: pygame.Rect
     inputs: pygame.Rect
@@ -36,15 +37,18 @@ def layout(size: tuple[int, int], ui_scale: float) -> DashboardLayout | None:
         return None
     column = round(w * .235)
     top = round(h * .043)
-    world = pygame.Rect(0, top, w - column, h - top)
+    left = w - column
     heading = min(round(30 * _scale(w, h, ui_scale)), round(h * .037))
     panels = []
     y = top
     for fraction in (.19, .25, .29, None):
-        end = y + round(world.h * fraction) if fraction else h
-        panels.append(pygame.Rect(world.right + 1, y + heading, column - 1, end - y - heading))
+        end = y + round((h - top) * fraction) if fraction else h
+        panels.append(pygame.Rect(left + 1, y + heading, column - 1, end - y - heading))
         y = end
-    return DashboardLayout(world, *panels, heading)
+    split = panels[-1].top - heading
+    world = pygame.Rect(0, top, left, split - top)
+    telemetry = pygame.Rect(0, split, left, h - split)
+    return DashboardLayout(world, telemetry, *panels, heading)
 
 
 def _slash(surface, x, y, height, width, color):
@@ -61,7 +65,8 @@ class DashboardChrome:
         self.cache = TextCache()
         world = layout.world
         self.width = layout.track.right
-        self.scale = _scale(self.width, world.bottom, ui_scale)
+        height = layout.force.bottom
+        self.scale = _scale(self.width, height, ui_scale)
         if not pygame.font.get_init():
             pygame.font.init()
         heavy = pygame.font.match_font("arialblack")
@@ -79,15 +84,18 @@ class DashboardChrome:
             return font(size).render(text, True, color)
 
         self._body = pygame.font.Font(None, round(20 * self.scale))
+        # Reserve each field once so changing digit widths never move its neighbours.
+        self._status_widths = [self._body.size(s)[0] for s in
+                               ("LAST 00:00.000 INVALID", "ASSIST OFF", "FPS 0000", "RT x00.00")]
         self._label = label
         self._font = font
         logo = label("APEX RL", world.top * 2, WHITE)
         self.logo = pygame.transform.smoothscale(
             logo.subsurface(logo.get_bounding_rect()), (round(self.width * .106), round(world.top * .5))
         )
-        self.column = pygame.Surface((self.width - world.right, world.h))
+        self.column = pygame.Surface((self.width - world.right, height - world.top))
         self.column.fill(INK)
-        self.column.fill(LINE, (0, 0, 1, world.h))
+        self.column.fill(LINE, (0, 0, 1, self.column.get_height()))
         for title, rect in zip(("TRACK", "TYRE SLIP", "INPUTS", "G-FORCE"),
                                (layout.track, layout.tyres, layout.inputs, layout.force)):
             height = layout.heading
@@ -140,7 +148,27 @@ class DashboardChrome:
         self._put(surface, "km/h", h * .2, h * .89, y + .76 * h, h)
         self._put(surface, hud.gear, h * .39, h * 2.06, y + h // 2, h * .5)
 
-    def _rows(self, surface, text, y, width, color=WHITE, *, bottom=False):
+    def _status(self, surface, hud):
+        size = round(20 * self.scale)
+        pad = size // 2
+        sep = self.cache.get(" / ", size, WHITE)
+        gap = sep.get_width() + pad
+        width = sum(self._status_widths) + 3 * gap + 2 * pad
+        box = pygame.Rect(0, 0, width, self._body.get_height() + pad)
+        box.bottomright = self.layout.world.bottomright
+        surface.fill(INK, box)
+        last = "LAST " + hud.last + (" INVALID" if hud.last_invalid else "")
+        x = box.left + pad
+        for i, (text, slot) in enumerate(zip((last, hud.assist, hud.fps, hud.rt), self._status_widths)):
+            if i:
+                surface.blit(sep, sep.get_rect(center=(x - gap // 2, box.centery)))
+            label = self.cache.get(text, size, WHITE)
+            if label.get_width() > slot:
+                label = pygame.transform.smoothscale(label, (slot, label.get_height()))
+            surface.blit(label, label.get_rect(midleft=(x, box.centery)))
+            x += slot + gap
+
+    def _rows(self, surface, text, y, width, color=WHITE):
         """Wrap once and preserve both ends of overlong identifiers."""
         size = round(20 * self.scale)
         pad = size // 2
@@ -162,16 +190,13 @@ class DashboardChrome:
                     n -= 1
                 tail = tail[:n] + "..." + tail[-n:]
             lines = [text[:lo], tail]
-        for line in reversed(lines) if bottom else lines:
+        for line in lines:
             image = self.cache.get(line, size, color)
             box = image.get_rect().inflate(2 * pad, pad)
-            if bottom:
-                box.bottomright = (self.layout.world.right, y)
-            else:
-                box.topleft = (0, y)
+            box.topleft = (0, y)
             surface.fill(INK, box)
             surface.blit(image, image.get_rect(center=box.center))
-            y = box.top if bottom else box.bottom
+            y = box.bottom
         return y
 
     def draw(self, surface: pygame.Surface, hud: HudModel, track_name: str, *,
@@ -180,9 +205,7 @@ class DashboardChrome:
         surface.blit(self.column, world.topright)
         self._header(surface, hud, track_name)
         self._speed(surface, hud)
-        last = hud.last + (" INVALID" if hud.last_invalid else "")
-        status = "    /    ".join(("LAST " + last, hud.assist, hud.fps, hud.rt))
-        self._rows(surface, status, world.bottom, round(world.w * .72), bottom=True)
+        self._status(surface, hud)
         y = world.top
         labels = [text for text in (run_name, checkpoint, reference) if text]
         summary = "    /    ".join(labels)

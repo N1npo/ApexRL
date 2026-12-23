@@ -1,6 +1,7 @@
 """Shared race instruments. Only interactive clients own dashboard state."""
 
 from dataclasses import dataclass
+from math import hypot
 
 import pygame
 
@@ -31,10 +32,12 @@ class Dashboard:
         self.track_name = track_name.upper()
         self.layout = layout(surface.get_size(), ui_scale)
         self.world = surface
+        self.telemetry = None
         self.readings = Readings(0, 0, 0, 0, (0,) * 4)
         if self.layout is not None:
             from .gforce import GForce
             from .instruments import Instruments
+            from .telemetry_plot import TelemetryPlot
 
             # pygame 2.6 aalines can sample unrelated pixels on narrow subsurfaces.
             # Keep full row pitch and paint the sidebar over the unused strip.
@@ -44,11 +47,13 @@ class Dashboard:
             self.chrome = DashboardChrome(self.layout, ui_scale)
             self.instruments = Instruments()
             self.force = GForce()
+            self.plot = TelemetryPlot(self.layout.telemetry, ui_scale)
 
     def camera(self, car):
         w, h = self.layout.world.size if self.layout else self.world.get_size()
-        return Camera(float(car[st.X]), float(car[st.Y]), 0.0, 1.0, w, h,
-                      vertical_inset=round(.16 * h) if self.layout else 0)
+        # Reserve at least 90 px for overlays plus a pixel for camera rounding.
+        inset = max(91, round(.16 * h)) if self.layout else 0
+        return Camera(float(car[st.X]), float(car[st.Y]), 0.0, 1.0, w, h, vertical_inset=inset)
 
     def sample(self, session, params, car, u, delta, throttle, brake):
         """Sample once per advance, including multiple agent steps in one frame."""
@@ -56,15 +61,24 @@ class Dashboard:
         slip = tuple(slip_ratio(state[None, :], params)[0])
         self.readings = Readings(float(u), float(delta), float(throttle), float(brake), slip)
         if self.layout is not None:
-            self.force.sample(float(session.steps[car] * session.dt),
-                              float(state[st.AX_F] / params.g), float(state[st.AY_F] / params.g))
+            t = float(session.steps[car] * session.dt)
+            self.force.sample(t, float(state[st.AX_F] / params.g), float(state[st.AY_F] / params.g))
+            if self.telemetry is None:
+                from .telemetry import Telemetry
+
+                self.telemetry = Telemetry(session.dt)
+            speed = 3.6 * hypot(state[st.VX], state[st.VY])
+            self.telemetry.sample(t, speed, throttle, brake, u)
 
     def reset(self, session, params, car):
         if self.layout is not None:
             self.force.reset()
+            if self.telemetry is not None:
+                self.telemetry.reset()
         self.sample(session, params, car, 0, 0, 0, 0)
 
-    def draw(self, art, state, hud: HudModel, *, inputs=None, tyre_delta=None, alpha=1.0, **viewer):
+    def draw(self, art, state, hud: HudModel, *, inputs=None, tyre_delta=None, alpha=1.0,
+             telemetry_offset=0.0, **viewer):
         from .draw import draw_dashboard_map
 
         panel = self.layout
@@ -76,3 +90,5 @@ class Dashboard:
             inputs = (r.u, r.throttle, r.brake)
         self.instruments.draw_inputs(self.surface, panel.inputs, *inputs)
         self.force.draw(self.surface, panel.force, alpha)
+        if self.telemetry is not None:
+            self.plot.draw(self.surface, self.telemetry, telemetry_offset)
