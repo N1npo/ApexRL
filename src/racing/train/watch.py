@@ -42,7 +42,7 @@ from racing.physics import state as st  # noqa: E402
 from racing.render.camera import follow, toggle_mode, zoom  # noqa: E402
 from racing.render.clock import RtMeter  # noqa: E402
 from racing.render.config import DriveConfig, RenderConfig  # noqa: E402
-from racing.render.window import Window  # noqa: E402
+from racing.render.window import Window, set_app_icon  # noqa: E402
 from racing.render.dashboard import Dashboard  # noqa: E402
 from racing.render.devices import KEY_ACTIONS, Action  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
@@ -382,6 +382,7 @@ def main(argv=None) -> int:
     scale = dpi.ui_scale()
     pygame.init()
     try:
+        set_app_icon()
         screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
         pygame.display.set_caption(f"ApexRL - {run.name} - {run.checkpoint.name}")
         present, limit = _presentation(args.fps)

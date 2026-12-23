@@ -1,4 +1,6 @@
-# ApexRL
+# <img src="src/racing/render/assets/apexrl.png" width="40" height="40" align="absmiddle" alt=""> ApexRL
+
+![ApexRL — гоночный автомобиль на лесной трассе с визуализацией лучей и траекторий агента](docs/design/apexrl-banner.png)
 
 2D-симулятор гоночного автомобиля и обучение RL-агента быстро проходить трассу.
 

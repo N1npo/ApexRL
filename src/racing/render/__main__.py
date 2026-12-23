@@ -19,6 +19,7 @@ from racing.sim import make_session  # noqa: E402
 from racing.track import circle, stadium, technical  # noqa: E402
 
 from . import dpi  # noqa: E402
+from .window import set_app_icon  # noqa: E402
 from .app import ManualDriving  # noqa: E402
 from .config import DriveConfig  # noqa: E402
 from .devices import InputDevices  # noqa: E402
@@ -54,6 +55,7 @@ def main(argv=None) -> int:
     scale = dpi.ui_scale()
     pygame.init()
     try:
+        set_app_icon()
         screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
         pygame.display.set_caption(f"ApexRL - {args.track}")
         track = TRACKS[args.track]()

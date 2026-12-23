@@ -13,6 +13,21 @@ from .camera import world_to_screen
 LIMIT = 16 * 1024**2
 
 
+def _wing_trim(body):
+    """Contrast the rear wing against both the carbon deck and dark asphalt."""
+    w, h = body.get_size()
+    # Paint in local coordinates before filtering so the trim stays attached
+    # to the wing through rotation and at subpixel camera positions.
+    def panel(color, points):
+        left = [(round(x*w/350), round(y*h/750)) for x, y in points]
+        pygame.draw.polygon(body, color, left)
+        pygame.draw.polygon(body, color, [(w - 1 - x, y) for x, y in left])
+
+    panel((228, 230, 233), [(6, 701), (176, 701), (176, 712), (6, 712)])
+    panel((248, 249, 250), [(6, 660), (52, 660), (32, 707), (6, 707)])
+    panel((226, 18, 38), [(4, 659), (40, 659), (20, 712), (4, 712)])
+
+
 class GT3:
     def __init__(self):
         self.images = None
@@ -29,6 +44,7 @@ class GT3:
             lamps = pygame.image.load(assets / "brakes.png")
             if body.get_size() != lamps.get_size() or not body.get_masks()[3]:
                 raise ValueError("invalid GT3 layers")
+            _wing_trim(body)
             lit = body.copy()
             lit.blit(lamps, (0, 0))
             # Feather a silhouette once, before scaling it down to each camera size.
