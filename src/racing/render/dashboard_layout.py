@@ -51,10 +51,24 @@ def layout(size: tuple[int, int], ui_scale: float) -> DashboardLayout | None:
     return DashboardLayout(world, telemetry, *panels, heading)
 
 
-def _slash(surface, x, y, height, width, color):
+@lru_cache(maxsize=48)
+def _slash_image(height, width, color):
+    # Preserve the inclusive pixel bounds of the original polygon. Blend the
+    # two edge pixels by coverage, keeping the stroke equally wide on every row.
     lean = round(height * .34)
-    pygame.draw.polygon(surface, color, [(x, y + height), (x + width, y + height),
-                                         (x + lean + width, y), (x + lean, y)])
+    image = pygame.Surface((lean + width + 1, height + 1), pygame.SRCALPHA)
+    for row in range(height + 1):
+        left, fraction = divmod((height - row) * lean, height)
+        alpha = round(255 * fraction / height)
+        image.fill(color, (left + 1, row, width, 1))
+        image.set_at((left, row), (*color, 255 - alpha))
+        if alpha:
+            image.set_at((left + width + 1, row), (*color, alpha))
+    return image
+
+
+def _slash(surface, x, y, height, width, color):
+    surface.blit(_slash_image(height, width, color), (x, y))
 
 
 class DashboardChrome:
@@ -140,7 +154,8 @@ class DashboardChrome:
     def _speed(self, surface, hud):
         h = round(92 * min(self.scale, self.layout.world.w / 1224))
         y = self.layout.world.bottom - h - h // 10
-        pygame.draw.polygon(surface, INK, [(8, y + h), (8 + h // 3, y),
+        # Hide the hard edge of the speed badge under the opaque stroke.
+        pygame.draw.polygon(surface, INK, [(10, y + h), (10 + round(.34*h), y),
                                             (round(2.65 * h), y), (round(2.32 * h), y + h)])
         _slash(surface, 8, y, h, max(2, h // 22), RED)
         _slash(surface, round(1.55 * h), y + h // 7, round(.7 * h), 1, LINE)

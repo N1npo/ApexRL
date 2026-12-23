@@ -6,9 +6,17 @@ import pytest
 
 from racing.render.dashboard_layout import GREEN, INK, RED, WHITE, DashboardChrome, layout
 from racing.render.hud import NO_TIME, HudModel
+from racing.render.dashboard_layout import _slash_image
 
 HUD = HudModel("107 km/h", "D", 0, 0, 0, "LAP 1", "OUT LAP", NO_TIME, False,
                NO_TIME, None, None, (), "ASSIST ON", "FPS 60", "RT x1.00")
+
+
+@pytest.mark.parametrize("height,width", [(15, 3), (19, 4), (74, 3), (92, 4)])
+def test_slash_edges_and_weight(height, width):
+    alpha = pygame.surfarray.array_alpha(_slash_image(height, width, RED))
+    assert ((alpha > 0) & (alpha < 255)).any()
+    assert (alpha.sum(axis=0) == 255 * (width + 1)).all()
 
 
 @pytest.mark.parametrize("size", [(320, 240), (400, 300), (999, 600), (1000, 599)])
