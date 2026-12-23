@@ -28,6 +28,7 @@ from .config import DriveConfig, RenderConfig
 from .controls import rate_limit, steer_angle
 from .devices import Action, Command
 from .dashboard import Dashboard
+from .window import Window
 from .draw import TrackArt, draw_frame
 from .hud import HudModel, TextCache, draw_hud, hud_model
 
@@ -66,6 +67,7 @@ class ManualDriving:
         self.art = TrackArt(track, self.rcfg)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
         self.dashboard = Dashboard(surface, ui_scale, track_name)
+        self.window = Window()
         self.dashboard.reset(self.session, params, CAR)
         car = self.session.state[CAR]
         self.camera = follow(self.dashboard.camera(car), car, self.rcfg, math.inf)
@@ -92,7 +94,9 @@ class ManualDriving:
     def _apply(self, action: Action) -> None:
         mask = np.zeros(self.session.n, dtype=bool)
         mask[CAR] = True
-        if action == Action.GEAR:
+        if action == Action.FULLSCREEN:
+            self.surface = self.window.toggle(self.surface)
+        elif action == Action.GEAR:
             self.gear_pending = True
         elif action in (Action.RECOVER, Action.RESTART):
             reset = recover if action == Action.RECOVER else restart
@@ -122,10 +126,13 @@ class ManualDriving:
         wall_dt = max(now - self._last, 0.0)
         self._last = now
 
-        for action in self.inputs.poll():
+        actions = self.inputs.poll()
+        for action in actions:
             if action == Action.QUIT:
                 return False
             self._apply(action)
+        self.camera = self.dashboard.resize(self.surface, self.camera, self.session, self.params, CAR,
+                                            mode_changed=Action.FULLSCREEN in actions)
 
         k = self.clock.tick(wall_dt, self.paused)
         dt_sim = k * self.session.dt

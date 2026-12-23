@@ -51,7 +51,7 @@ def main(argv=None) -> int:
     scale = dpi.ui_scale()
     pygame.init()
     try:
-        screen = pygame.display.set_mode(args.size)
+        screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
         pygame.display.set_caption(f"ApexRL - {args.track}")
         track = TRACKS[args.track]()
         params = CarParams()

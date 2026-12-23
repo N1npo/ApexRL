@@ -30,11 +30,14 @@ def test_marker(ax, ay, dx, dy):
 def test_fade_expiry_and_restart():
     gauge = GForce()
     gauge.sample(0, 1, 1)
-    green = []
+    red = []
     for t in (.25, .75, 1.5):
         gauge.sample(t, 0, 0)
-        green.append(render(gauge).get_at((220, 160)).g)
-    assert green[0] > green[1] > green[2] == 14
+        pixel = render(gauge).get_at((220, 160))
+        red.append(pixel.r)
+        if t < 1.5:
+            assert pixel.r > max(pixel.g, pixel.b)
+    assert red[0] > red[1] > red[2] == 14
     gauge.sample(1.6, 3, 0)
     gauge.reset()
     assert pygame.image.tostring(render(gauge), "RGB") == pygame.image.tostring(render(GForce()), "RGB")

@@ -50,6 +50,20 @@ def _fallback(name):
     return image
 
 
+def _brand_wheel(wheel):
+    """Print the wordmark once, before scaling and rotating the wheel."""
+    if not pygame.font.get_init():
+        pygame.font.init()
+    face = pygame.font.match_font("arialblack,liberationsans,dejavusans", bold=True)
+    font = pygame.font.Font(face, 64)
+    font.set_italic(True)
+    logo = font.render("APEX RL", True, _WHITE)
+    d = wheel.get_width()
+    logo = pygame.transform.smoothscale(logo.subsurface(logo.get_bounding_rect()),
+                                       (round(.29 * d), round(.051 * d)))
+    wheel.blit(logo, logo.get_rect(center=wheel.get_rect().center))
+
+
 class Instruments:
     def __init__(self):
         self._originals = {}
@@ -67,6 +81,8 @@ class Instruments:
             # surface masks so SDL can use the fast alpha blitter.
             native = pygame.Surface(image.get_size(), pygame.SRCALPHA)
             native.blit(image, (0, 0))
+            if name == "wheel":
+                _brand_wheel(native)
             self._originals[name] = native.premul_alpha()
         if name not in self._scaled or self._scaled[name].get_size() != size:
             self._scaled[name] = pygame.transform.smoothscale(self._originals[name], size)

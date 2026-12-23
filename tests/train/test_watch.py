@@ -171,6 +171,24 @@ def test_telemetry_matches_across_frame_rates_and_playback_speeds(tech):
         np.testing.assert_array_equal(plot, pixels)
 
 
+def test_f11_in_viewer_preserves_history_and_camera(tech, monkeypatch):
+    v, events = make_viewer(tech, size=(1280, 720))
+    events.key(pygame.K_c)
+    v.frame()
+    events.key(pygame.K_p)
+    v.frame()
+    ticks, mode = v.ticks, v.camera.mode
+    data = v.dashboard.telemetry.data.copy()
+    for size in [(1920, 1080), (1280, 720)]:
+        monkeypatch.setattr(v.window, "toggle", lambda surface: pygame.Surface(size))
+        events.key(pygame.K_F11)
+        v.frame()
+        assert v.dashboard.size == size
+        assert v.camera.mode == mode and v.paused and v.ticks == ticks
+        assert (v.camera.W, v.camera.H) == v.dashboard.layout.world.size
+        np.testing.assert_array_equal(v.dashboard.telemetry.data, data)
+
+
 def test_double_speed(tech):
     v, _ = make_viewer(tech, speed=2.0)
     v.run(max_frames=100)                     # 100 frames of 50 ms wall time

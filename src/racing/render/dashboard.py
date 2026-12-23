@@ -1,6 +1,6 @@
 """Shared race instruments. Only interactive clients own dashboard state."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import hypot
 
 import pygame
@@ -26,14 +26,19 @@ class Dashboard:
     """Keep the world viewport separate from native-resolution instruments."""
 
     def __init__(self, surface: pygame.Surface, ui_scale: float, track_name: str):
+        self.track_name = track_name.upper()
+        self.ui_scale = ui_scale
+        self.telemetry = self.force = self.instruments = None
+        self.readings = Readings(0, 0, 0, 0, (0,) * 4)
+        self._layout(surface)
+
+    def _layout(self, surface):
         from .dashboard_layout import DashboardChrome, layout
 
-        self.surface = surface
-        self.track_name = track_name.upper()
-        self.layout = layout(surface.get_size(), ui_scale)
-        self.world = surface
-        self.telemetry = None
-        self.readings = Readings(0, 0, 0, 0, (0,) * 4)
+        self.surface = self.world = surface
+        self.size = surface.get_size()
+        self.layout = layout(self.size, self.ui_scale)
+        self.chrome = self.plot = None
         if self.layout is not None:
             from .gforce import GForce
             from .instruments import Instruments
@@ -44,15 +49,33 @@ class Dashboard:
             world = self.layout.world
             self.world = surface.subsurface((0, world.top, surface.get_width(), world.h))
             self.world.set_clip((0, 0, *world.size))
-            self.chrome = DashboardChrome(self.layout, ui_scale)
-            self.instruments = Instruments()
-            self.force = GForce()
-            self.plot = TelemetryPlot(self.layout.telemetry, ui_scale)
+            self.chrome = DashboardChrome(self.layout, self.ui_scale)
+            if self.instruments is None:
+                self.instruments = Instruments()
+                self.force = GForce()
+            self.plot = TelemetryPlot(self.layout.telemetry, self.ui_scale)
 
-    def camera(self, car):
+    def resize(self, surface, camera, session, params, car, *, mode_changed=False):
+        """Rebuild pixel-sized views without resetting simulation-time histories."""
+        # A mode switch may replace the pixel buffer without changing the size.
+        if not mode_changed and surface is self.surface and surface.get_size() == self.size:
+            return camera
+        self._layout(surface)
+        if self.layout is not None and self.telemetry is None:
+            # First expansion from compact mode can happen while paused.
+            r = self.readings
+            self.sample(session, params, car, r.u, r.delta, r.throttle, r.brake)
+        w, h, inset = self._viewport()
+        return replace(camera, W=w, H=h, vertical_inset=inset, scale=camera.scale * h / camera.H)
+
+    def _viewport(self):
         w, h = self.layout.world.size if self.layout else self.world.get_size()
         # Reserve at least 90 px for overlays plus a pixel for camera rounding.
         inset = max(91, round(.16 * h)) if self.layout else 0
+        return w, h, inset
+
+    def camera(self, car):
+        w, h, inset = self._viewport()
         return Camera(float(car[st.X]), float(car[st.Y]), 0.0, 1.0, w, h, vertical_inset=inset)
 
     def sample(self, session, params, car, u, delta, throttle, brake):
@@ -60,7 +83,7 @@ class Dashboard:
         state = session.state[car]
         slip = tuple(slip_ratio(state[None, :], params)[0])
         self.readings = Readings(float(u), float(delta), float(throttle), float(brake), slip)
-        if self.layout is not None:
+        if self.force is not None:
             t = float(session.steps[car] * session.dt)
             self.force.sample(t, float(state[st.AX_F] / params.g), float(state[st.AY_F] / params.g))
             if self.telemetry is None:
@@ -71,7 +94,7 @@ class Dashboard:
             self.telemetry.sample(t, speed, throttle, brake, u)
 
     def reset(self, session, params, car):
-        if self.layout is not None:
+        if self.force is not None:
             self.force.reset()
             if self.telemetry is not None:
                 self.telemetry.reset()

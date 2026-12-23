@@ -29,6 +29,7 @@ class Action(enum.Enum):
     VIEW = "view"
     CAMERA = "camera"
     ASSIST = "assist"
+    FULLSCREEN = "fullscreen"
     QUIT = "quit"
 
 
@@ -53,6 +54,7 @@ KEY_ACTIONS = {
     pygame.K_KP_PLUS: Action.ZOOM_IN,
     pygame.K_MINUS: Action.ZOOM_OUT,
     pygame.K_KP_MINUS: Action.ZOOM_OUT,
+    pygame.K_F11: Action.FULLSCREEN,
     pygame.K_v: Action.VIEW,
     pygame.K_c: Action.CAMERA,
     pygame.K_TAB: Action.ASSIST,

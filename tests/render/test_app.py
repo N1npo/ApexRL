@@ -58,6 +58,60 @@ def _app(track, inputs, session=None):
     return ManualDriving(track, P, surf, inputs, session=session, wall_clock=FakeClock(), drive_cfg=DCFG)
 
 
+def test_expand_compact_while_paused_and_rebind_same_size(track, monkeypatch):
+    inputs = Script(throttle=.8)
+    driver = ManualDriving(track, P, pygame.Surface((800, 600)), inputs, wall_clock=FakeClock())
+    driver.frame()
+    assert driver.dashboard.telemetry is None
+    inputs.press(Action.PAUSE)
+    driver.surface = pygame.Surface((1280, 720))
+    driver.frame()
+    panel = driver.dashboard
+    assert driver.paused and panel.telemetry.data.shape == (1, 5)
+    assert panel.telemetry.data[0, 2] == .8
+    world = panel.world
+    monkeypatch.setattr(driver.window, "toggle", lambda surface: surface)
+    inputs.press(Action.FULLSCREEN)
+    driver.frame()
+    assert panel.world is not world and panel.telemetry.data.shape == (1, 5)
+
+
+def test_fullscreen_and_resize_preserve_drive(track, monkeypatch):
+    inputs = Script(throttle=.8)
+    window = pygame.Surface((1280, 720))
+    driver = ManualDriving(track, P, window, inputs, wall_clock=FakeClock())
+    driver.frame()
+    session = driver.session
+    data = driver.dashboard.telemetry.data.copy()
+    force = driver.dashboard.force
+    calls = []
+
+    def set_mode(size, flags):
+        calls.append((size, flags))
+        return pygame.Surface((1920, 1080) if flags == pygame.FULLSCREEN else size)
+
+    monkeypatch.setattr(pygame.display, "get_surface", lambda: driver.surface)
+    monkeypatch.setattr(pygame.display, "set_mode", set_mode)
+    inputs.press(Action.PAUSE, Action.ZOOM_IN, Action.FULLSCREEN)
+    driver.frame()
+    assert driver.surface.get_size() == (1920, 1080)
+    assert driver.camera.zoom > 1
+    assert (driver.camera.W, driver.camera.H) == driver.dashboard.layout.world.size
+    inputs.press(Action.FULLSCREEN)
+    driver.frame()
+    assert calls == [((0, 0), pygame.FULLSCREEN), ((1280, 720), pygame.RESIZABLE)]
+    assert driver.surface.get_size() == window.get_size()
+    driver.surface = pygame.Surface((800, 600))
+    driver.frame()
+    assert driver.dashboard.layout is None
+    assert (driver.camera.W, driver.camera.H) == (800, 600)
+    driver.surface = window
+    driver.frame()
+    assert driver.session is session and driver.paused
+    assert driver.dashboard.force is force
+    np.testing.assert_array_equal(driver.dashboard.telemetry.data, data)
+
+
 @pytest.mark.parametrize("size", [(1600, 900), (1280, 720)])
 def test_native_overlays_and_shared_track(track, size):
     from racing.render import draw

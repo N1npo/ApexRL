@@ -98,7 +98,7 @@ class GForce:
                 x, y = cx + round(radius * u), cy + round(radius * v)
                 if previous is not None:
                     strength = 1 - (now - previous[0]) / _TRAIL_S
-                    color = (14, 14 + round(190 * strength), 16 + round(239 * strength))
+                    color = (14 + round(241 * strength), 14 + round(35 * strength), 16 + round(42 * strength))
                     pygame.draw.line(surface, color, previous[1], (x, y), max(1, round(radius / 45)))
                 previous = t, (x, y)
 

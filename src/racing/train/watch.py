@@ -40,6 +40,7 @@ from racing.physics import state as st  # noqa: E402
 from racing.render.camera import follow, toggle_mode, zoom  # noqa: E402
 from racing.render.clock import RtMeter  # noqa: E402
 from racing.render.config import DriveConfig, RenderConfig  # noqa: E402
+from racing.render.window import Window  # noqa: E402
 from racing.render.dashboard import Dashboard  # noqa: E402
 from racing.render.devices import KEY_ACTIONS, Action  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
@@ -50,7 +51,7 @@ from racing.train.pacing import FramePacer  # noqa: E402
 CAR = 0
 MAX_TICKS_PER_FRAME = 20
 END_PAUSE = 2.0                           # s of wall time between the end of an episode and the restart
-_ALLOWED = {Action.RESTART, Action.PAUSE, Action.ZOOM_IN, Action.ZOOM_OUT, Action.CAMERA, Action.VIEW}
+_ALLOWED = {Action.FULLSCREEN, Action.RESTART, Action.PAUSE, Action.ZOOM_IN, Action.ZOOM_OUT, Action.CAMERA, Action.VIEW}
 _EPS = 1e-9
 _END_TEXT = {"off": "OFF TRACK", "spin": "SPIN", "stop": "STOPPED"}
 _FPS_TAU = DriveConfig().fps_tau
@@ -107,6 +108,7 @@ class AgentViewer:
         self.laps: list[tuple[float, bool]] = []    # laps of the current drive since the start line
         self.hud: HudModel | None = None
         self.dashboard = Dashboard(surface, ui_scale, track_name)
+        self.window = Window()
         self.core.reset(seed=0)           # as racing.env.evaluate
         self._start()
         car = self.core.session.state[CAR]
@@ -153,7 +155,9 @@ class AgentViewer:
             self.prev = self.core.session.state.copy()
 
     def _apply(self, action: Action) -> None:
-        if action == Action.RESTART:
+        if action == Action.FULLSCREEN:
+            self.surface = self.window.toggle(self.surface)
+        elif action == Action.RESTART:
             self._start()
         elif action == Action.PAUSE:
             self.paused = not self.paused
@@ -234,10 +238,13 @@ class AgentViewer:
         now = self.wall_clock()
         wall_dt = max(now - self._last, 0.0)
         self._last = now
-        for action in self.poll():
+        actions = self.poll()
+        for action in actions:
             if action == Action.QUIT:
                 return False
             self._apply(action)
+        self.camera = self.dashboard.resize(self.surface, self.camera, self.core.session, self.params, CAR,
+                                            mode_changed=Action.FULLSCREEN in actions)
 
         ticks0 = self.ticks
         if not self.paused:
@@ -368,7 +375,7 @@ def main(argv=None) -> int:
     scale = dpi.ui_scale()
     pygame.init()
     try:
-        screen = pygame.display.set_mode(args.size)
+        screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
         pygame.display.set_caption(f"ApexRL - {run.name} - {run.checkpoint.name}")
         present, limit = _presentation(args.fps)
         viewer = AgentViewer(
