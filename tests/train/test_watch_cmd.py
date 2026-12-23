@@ -34,3 +34,39 @@ def test_old_checkpoint_exit_2(smoke_run, tmp_path):
     r = _run(make_old_run(smoke_run, tmp_path / "old"), "--max-frames", 1)
     assert r.returncode == 2
     assert "retrain" in r.stderr
+
+
+@pytest.mark.parametrize("fps", [0, 60])
+def test_presentation_waits_only_before_flip(monkeypatch, fps):
+    from racing.train import watch
+
+    calls = []
+    now = 0.0
+
+    def wait(seconds):
+        nonlocal now
+        calls.append("wait")
+        now += seconds
+
+    pacer = watch.FramePacer
+    monkeypatch.setattr(watch, "FramePacer", lambda *a, **kw: pacer(*a, clock=lambda: now, **kw))
+    monkeypatch.setattr(watch, "_wait", wait)
+    monkeypatch.setattr(watch.pygame.display, "flip", lambda: calls.append("flip"))
+    present, limit = watch._presentation(fps)
+    assert limit is None
+    present()
+    now += 0.004
+    present()
+    assert calls == (["flip", "wait", "flip"] if fps else ["flip", "flip"])
+    assert now == pytest.approx(1 / fps if fps else 0.004)
+
+
+def test_low_fps_close_interrupts_wait(monkeypatch):
+    from racing.train import watch
+
+    sleeps = []
+    monkeypatch.setattr(watch.time, "sleep", sleeps.append)
+    monkeypatch.setattr(watch.pygame.event, "peek", lambda kind: kind == watch.pygame.QUIT)
+    with pytest.raises(watch._WindowClosed):
+        watch._wait(1.0)
+    assert sleeps == [0.05]

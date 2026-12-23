@@ -7,6 +7,7 @@ Frame::
     while acc >= T (at most 20 steps):  prev = state; obs -> policy -> core.step(autoreset=False); acc -= T
                                          off / spin / stop: show the reason, restart on the line after end_pause
     alpha = acc / T; draw the car interpolated prev -> current (x, y linear, psi wrapped), HUD, overlay
+    wait for the presentation deadline, then flip once
 
 The car is driven by the same ``RaceEnvCore(n=1)`` with the run's environment config and
 the same standing start as ``racing.env.evaluate``, so lap times match the evaluation;
@@ -43,6 +44,7 @@ from racing.render.devices import KEY_ACTIONS, Action  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
 from racing.render.hud import HudModel, TextCache, draw_hud, fmt_lap, hud_model  # noqa: E402
 from racing.track import Track, wrap_angle  # noqa: E402
+from racing.train.pacing import FramePacer  # noqa: E402
 
 CAR = 0
 MAX_TICKS_PER_FRAME = 20
@@ -267,6 +269,26 @@ class AgentViewer:
 
 # --- command line ---
 
+class _WindowClosed(Exception):
+    """Quit during a long wait at a low frame rate."""
+
+
+def _wait(seconds: float) -> None:
+    # FramePacer rechecks its deadline after each sleep. Keep the SDL event
+    # queue responsive at low caps without consuming queued viewer commands.
+    time.sleep(min(seconds, 0.05))
+    if seconds > 0.05 and pygame.event.peek(pygame.QUIT):
+        raise _WindowClosed
+
+
+def _presentation(fps: int) -> tuple[Callable[[], None], Callable[[], None] | None]:
+    """The CLI waits only before flip. The second hook is for baseline comparisons."""
+    flip = pygame.display.flip
+    if fps <= 0:
+        return flip, None
+    return FramePacer(fps, flip, sleep=_wait), None
+
+
 def _size(text: str) -> tuple[int, int]:
     try:
         w, h = (int(v) for v in text.lower().split("x"))
@@ -284,7 +306,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--checkpoint", default="best", help="best | furthest | final | interrupted | a .zip file")
     ap.add_argument("--speed", type=float, default=1.0, help="simulation speed factor")
     ap.add_argument("--size", type=_size, default=d.window_size, help="window size in physical pixels, WxH")
-    ap.add_argument("--fps", type=int, default=d.fps, help="frame cap")
+    ap.add_argument("--fps", type=int, default=d.fps, help="target display rate (0 for uncapped)")
     ap.add_argument("--max-frames", type=int, default=None, help="quit with code 0 after N frames")
     ap.add_argument("--end-pause", type=float, default=END_PAUSE, help="s before the restart after a crash")
     ap.add_argument("--device", default="cpu", choices=("cpu", "cuda"))
@@ -313,14 +335,16 @@ def main(argv=None) -> int:
     try:
         screen = pygame.display.set_mode(args.size)
         pygame.display.set_caption(f"ApexRL - {run.name} - {run.checkpoint.name}")
-        frame_cap = pygame.time.Clock()
+        present, limit = _presentation(args.fps)
         viewer = AgentViewer(
             run.track, run.params, run.env_cfg, as_policy(run.model), screen,
-            present=pygame.display.flip, limit=lambda: frame_cap.tick(args.fps),
+            present=present, limit=limit,
             speed=args.speed, end_pause=args.end_pause, ui_scale=scale,
             run_name=run.name, checkpoint=run.checkpoint.name, reference=t_ref, fps=args.fps,
         )
         viewer.run(args.max_frames)
+    except _WindowClosed:
+        return 0
     finally:
         pygame.quit()
     return 0

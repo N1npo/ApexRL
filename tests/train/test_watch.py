@@ -78,7 +78,8 @@ def make_viewer(track, policy=None, holder=None, frame_dt=0.05, speed=1.0, **kw)
     events = Events()
     v = AgentViewer(
         track, P, CFG, policy, pygame.Surface((320, 240)),
-        events=events, wall_clock=FakeClock(frame_dt), speed=speed, run_name="smoke", checkpoint="best.zip",
+        events=events, wall_clock=kw.pop("wall_clock", FakeClock(frame_dt)), speed=speed,
+        run_name="smoke", checkpoint="best.zip",
         reference=62.0, **kw,
     )
     if holder is not None:
@@ -206,6 +207,70 @@ def test_view_and_physical_brake(ring, monkeypatch):
         (True, (0.15,)), (True, (0.15,)), (False, (0.15,)), (False, (0,)),
         (True, (0.15,)), (True, (0.15,)), (True, (0,)),
     ]
+
+
+def test_presentation_schedules_match_by_tick(ring, monkeypatch):
+    from racing.train.pacing import FramePacer
+
+    def drive(paced):
+        now = 0.0
+        flips = []
+        trace = []
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def flip():
+            flips.append(now)
+
+        def draw(*args, **kwargs):
+            advance((0.015, 0.004, 0.004)[len(flips) % 3])
+
+        monkeypatch.setattr("racing.train.watch.draw_frame", draw)
+        if paced:
+            present = FramePacer(60, flip, clock=lambda: now, sleep=advance)
+            limit = None
+        else:
+            present = flip
+
+            def limit():
+                advance(max(0.0, frame_start + 1 / 60 - now))
+
+        v, _ = make_viewer(ring, speed=3.0, wall_clock=lambda: now, present=present, limit=limit)
+        step = v.core.step
+
+        def record(action, **kwargs):
+            result = step(action, **kwargs)
+            _, _, terminated, truncated, info = result
+            trace.append((action.copy(), v.core.session.state.copy(), terminated[0], truncated[0],
+                          info["reason"][0], info["lap_time"][0], info["lap_valid"][0]))
+            return result
+
+        monkeypatch.setattr(v.core, "step", record)
+        for _ in range(5000):
+            frame_start = now
+            assert v.frame()
+            assert v.reason is None
+            if len(v.laps) == 2:
+                break
+        assert len(v.laps) == 2
+        return flips, trace, v.laps
+
+    legacy, reference, laps = drive(False)
+    paced, actual, paced_laps = drive(True)
+    assert legacy[1] != pytest.approx(paced[1])
+    assert len(actual) == len(reference)
+    for tick, (got, expected) in enumerate(zip(actual, reference), 1):
+        np.testing.assert_array_equal(got[0], expected[0], err_msg=f"action at tick {tick}")
+        np.testing.assert_array_equal(got[1], expected[1], err_msg=f"state at tick {tick}")
+        np.testing.assert_equal(got[2:], expected[2:], err_msg=f"events at tick {tick}")
+
+    policy, holder = lane_policy(20.0)
+    holder["core"] = RaceEnvCore(ring, P, 1, CFG)
+    res = evaluate(holder["core"], policy)
+    assert res.reason == "done"
+    assert paced_laps == laps == [(res.lap1, res.lap1_valid), (res.lap2, res.lap2_valid)]
 
 
 def test_lap_times_match_evaluate(ring):
