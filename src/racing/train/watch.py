@@ -33,6 +33,8 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 import pygame  # noqa: E402
 
+from racing.render.forest import add_forest_options, use_forest  # noqa: E402
+
 from racing.env import EnvConfig, RaceEnvCore  # noqa: E402
 from racing.env.core import ACTION_DIM, OFF, REASONS, SPIN, STOP  # noqa: E402
 from racing.physics import CarParams  # noqa: E402
@@ -78,6 +80,7 @@ class AgentViewer:
         ui_scale: float = 1.0,
         run_name: str = "",
         track_name: str = "TRACK",
+        forest_preview: bool = False,
         checkpoint: str = "",
         reference: float | None = None,
         fps: float = 60.0,
@@ -91,6 +94,9 @@ class AgentViewer:
         self._input_gain = -np.expm1(-self.T / np.array([0.100, 0.060, 0.060]))
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
         self.art = TrackArt(track, self.rcfg)
+        if forest_preview:
+            from racing.render.forest import load_forest
+            self.art.forest = load_forest(track, track_name)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
         self.events = events if events is not None else pygame.event.get
         self.wall_clock, self.present, self.limit = wall_clock, present, limit
@@ -348,6 +354,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--checkpoint", default="best", help="best | furthest | final | interrupted | a .zip file")
     ap.add_argument("--speed", type=float, default=1.0, help="simulation speed factor")
     ap.add_argument("--size", type=_size, default=d.window_size, help="window size in physical pixels, WxH")
+    add_forest_options(ap)
     ap.add_argument("--fps", type=int, default=d.fps, help="target display rate (0 for uncapped)")
     ap.add_argument("--max-frames", type=int, default=None, help="quit with code 0 after N frames")
     ap.add_argument("--end-pause", type=float, default=END_PAUSE, help="s before the restart after a crash")
@@ -380,6 +387,7 @@ def main(argv=None) -> int:
         present, limit = _presentation(args.fps)
         viewer = AgentViewer(
             run.track, run.params, run.env_cfg, as_policy(run.model), screen,
+            forest_preview=use_forest(run.train_cfg.track, args.forest_preview),
             present=present, limit=limit,
             speed=args.speed, end_pause=args.end_pause, ui_scale=scale,
             run_name=run.name, track_name=run.train_cfg.track, checkpoint=run.checkpoint.name,

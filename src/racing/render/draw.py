@@ -56,6 +56,7 @@ class TrackArt:
         self.track = track
         self.cfg = cfg if cfg is not None else RenderConfig()
         self.gt3 = GT3()
+        self.forest = None
         left, right = edges(track)
         m, n = track.M, self.cfg.chunk_segments
         self.left: list[np.ndarray] = []
@@ -183,12 +184,18 @@ def _smooth_track(surface, art, cam, chunks, marks):
     origin = np.array([cam.cx, cam.cy])
     # pygame AA coordinates address pixel centres.
     center = np.array([cam.W / 2 - .5, cam.H / 2 - .5])
+    covered = art.forest is not None and art.forest.covers(cam)
+    if covered:
+        art.forest.draw(surface, cam)
     outlines = []
     for i in chunks:
         poly = (art.poly[i] - origin) @ transform + center
-        pygame.draw.polygon(surface, c.asphalt, np.rint(poly).tolist())
+        if not covered:
+            pygame.draw.polygon(surface, c.asphalt, np.rint(poly).tolist())
         normal = art.normals[i] @ rotation
         outlines.append((poly, normal))
+    if art.forest is not None and not covered:
+        art.forest.draw(surface, cam)
     for poly, normal in outlines:
         n = len(normal)
         for side in (poly[:n], poly[n:][::-1]):
@@ -198,6 +205,8 @@ def _smooth_track(surface, art, cam, chunks, marks):
         dx, dy = points[1] - points[0]
         normal = np.array([-dy, dx]) / max(math.hypot(dx, dy), 1e-12)
         color = c.minisector if j else c.start_line
+        if j and art.forest is not None:
+            color = (40, 40, 42)
         width = c.minisector_width_px if j else c.start_line_width_px
         _stroke(surface, color, points, width, normal)
 
@@ -351,7 +360,8 @@ def draw_frame(
     default rasterization for existing consumers such as Gymnasium rgb_array.
     """
     p = params if params is not None else CarParams()
-    surface.fill(art.cfg.background)
+    if not (smooth and art.forest is not None and art.forest.covers(camera)):
+        surface.fill(art.cfg.background)
     draw_track(surface, art, camera, clip=clip, smooth=smooth)
     length = art.cfg.body_length * camera.scale
     if not (gt3 and length >= art.cfg.min_car_px

@@ -12,6 +12,8 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 import pygame  # noqa: E402
 
+from racing.render.forest import add_forest_options, use_forest  # noqa: E402
+
 from racing.physics import CarParams  # noqa: E402
 from racing.sim import make_session  # noqa: E402
 from racing.track import circle, stadium, technical  # noqa: E402
@@ -39,6 +41,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m racing.render", description="Manual driving on a race track.")
     ap.add_argument("--track", choices=sorted(TRACKS), default="technical")
     ap.add_argument("--size", type=_size, default=d.window_size, help="window size in physical pixels, WxH")
+    add_forest_options(ap)
     ap.add_argument("--fps", type=int, default=d.fps, help="frame cap")
     ap.add_argument("--max-frames", type=int, default=None, help="quit with code 0 after N frames")
     ap.add_argument("--no-pad", action="store_true", help="ignore gamepads (keyboard only)")
@@ -61,6 +64,7 @@ def main(argv=None) -> int:
         app = ManualDriving(
             track, params, screen, inputs,
             session=make_session(track, params, 0.0, 0.0, 0.0, 0.0),   # standing on the start line
+            forest_preview=use_forest(args.track, args.forest_preview),
             present=pygame.display.flip,
             limit=lambda: frame_cap.tick(cfg.fps),
             drive_cfg=cfg,
