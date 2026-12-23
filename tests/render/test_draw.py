@@ -193,3 +193,74 @@ def test_frame_array(tech):
     np.testing.assert_array_equal(frame_array(surf), a)
     for x, y in ((0, 0), (319, 0), (0, 239), (160, 120), (300, 17)):
         assert tuple(a[y, x]) == tuple(surf.get_at((x, y)))[:3]
+
+
+@pytest.mark.parametrize("heading,phi", [(0, 0), (math.pi / 2, 0), (0.7, 0.7)])
+def test_gt3_orientation_and_pivot(heading, phi):
+    from racing.render.gt3 import GT3
+
+    cam = Camera(0, 0, phi, 20, 400, 400)
+    surface = pygame.Surface((400, 400), pygame.SRCALPHA)
+    state = make_state(1, psi=heading)
+    sprite = GT3()
+    assert sprite.draw(surface, cam, state, P, CFG.body_length * cam.scale, None)
+    bounds = surface.get_bounding_rect()
+    center = world_to_screen(cam, *car_polygons(state, P, CFG)[0][0].mean(axis=0))
+    np.testing.assert_allclose(bounds.center, center, atol=1)
+    assert abs(max(bounds.size) - 92) <= 2
+    assert (bounds.width > bounds.height) == (phi == heading)
+    expected = pygame.transform.rotate(sprite.scaled(92, False), -90 if phi == heading else 0)
+    assert np.array_equal(frame_array(surface.subsurface(expected.get_rect(center=bounds.center))),
+                          frame_array(expected))
+
+
+def test_gt3_independent_brakes(ring):
+    tr, art = ring
+    state = make_state(2, psi=math.pi / 2)
+    state[:, st.X] = [-4, 4]
+    session = _session(tr, state)
+    cam = Camera(0, 0, 0, 40, 800, 600)
+    surface = pygame.Surface((800, 600))
+
+    def render(brakes):
+        draw_frame(surface, art, session, cam, gt3=True, brakes=brakes)
+        return frame_array(surface).astype(int)
+
+    baseline = render(None)
+    delta = render([0.15, 0]) - baseline
+    assert not delta[:, 400:].any()
+    assert delta[:, :240, 0].max() > 50
+    assert delta[:, 240:400, 0].max() > 50
+    assert np.array_equal(render([0, 0]), baseline)
+
+
+def test_gt3_cache_budget():
+    from racing.render.gt3 import GT3, LIMIT
+
+    sprite = GT3()
+    assert sprite.load()
+    for length in range(100, 1200, 20):
+        sprite.scaled(length, length % 40 == 0)
+    assert 0 < sprite.size == sum(img.get_pitch() * img.get_height()
+                                  for img in sprite.cache.values()) <= LIMIT
+    assert (100, False) not in sprite.cache
+
+
+def test_gt3_missing_asset_warns_once_and_draws_scheme(monkeypatch):
+    tr = circle()
+    art = TrackArt(tr)
+    sess = _session(tr)
+    cam = Camera(0, 0, 0, 20, 800, 600)
+    surf = pygame.Surface((800, 600))
+
+    def missing(*args):
+        raise FileNotFoundError("missing")
+
+    monkeypatch.setattr(pygame.image, "load", missing)
+    draw_frame(surf, art, sess, cam)
+    expected = frame_array(surf)
+    with pytest.warns(RuntimeWarning, match="GT3 unavailable") as warnings:
+        for _ in range(2):
+            draw_frame(surf, art, sess, cam, gt3=True)
+            assert np.array_equal(frame_array(surf), expected)
+    assert len(warnings) == 1

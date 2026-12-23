@@ -20,6 +20,7 @@ from racing.track import Track, edges, pose_at
 
 from .camera import Camera, world_to_screen
 from .config import Color, RenderConfig
+from .gt3 import GT3
 
 
 # --------------------------------------------------------------------------- track art
@@ -54,6 +55,7 @@ class TrackArt:
     def __init__(self, track: Track, cfg: RenderConfig | None = None) -> None:
         self.track = track
         self.cfg = cfg if cfg is not None else RenderConfig()
+        self.gt3 = GT3()
         left, right = edges(track)
         m, n = track.M, self.cfg.chunk_segments
         self.left: list[np.ndarray] = []
@@ -243,6 +245,8 @@ def draw_frame(
     camera: Camera,
     steer=None,
     *,
+    gt3: bool = False,
+    brakes=None,
     params: CarParams | None = None,
     clip: bool = True,
 ) -> None:
@@ -253,7 +257,10 @@ def draw_frame(
     p = params if params is not None else CarParams()
     surface.fill(art.cfg.background)
     draw_track(surface, art, camera, clip=clip)
-    draw_cars(surface, camera, session.state, p, art.cfg, steer)
+    length = art.cfg.body_length * camera.scale
+    if not (gt3 and length >= art.cfg.min_car_px
+            and art.gt3.draw(surface, camera, session.state, p, length, brakes)):
+        draw_cars(surface, camera, session.state, p, art.cfg, steer)
     draw_minimap(surface, art, session.state)
 
 

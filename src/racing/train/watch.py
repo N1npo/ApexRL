@@ -47,7 +47,7 @@ from racing.track import Track, wrap_angle  # noqa: E402
 CAR = 0
 MAX_TICKS_PER_FRAME = 20
 END_PAUSE = 2.0                           # s of wall time between the end of an episode and the restart
-_ALLOWED = {Action.RESTART, Action.PAUSE, Action.ZOOM_IN, Action.ZOOM_OUT, Action.CAMERA}
+_ALLOWED = {Action.RESTART, Action.PAUSE, Action.ZOOM_IN, Action.ZOOM_OUT, Action.CAMERA, Action.VIEW}
 _EPS = 1e-9
 _END_TEXT = {"off": "OFF TRACK", "spin": "SPIN", "stop": "STOPPED"}
 _FPS_TAU = DriveConfig().fps_tau
@@ -91,6 +91,7 @@ class AgentViewer:
         self.run_name, self.checkpoint, self.reference = run_name, checkpoint, reference
         self.rt = RtMeter(DriveConfig().rt_window)
         self.fps = float(fps)
+        self.gt3 = True
         self.paused = False
         self.acc = 0.0                    # s of simulation not yet stepped
         self.ticks = 0                    # agent steps since the viewer started
@@ -145,6 +146,8 @@ class AgentViewer:
             self.camera = zoom(self.camera, +1, self.rcfg)
         elif action == Action.ZOOM_OUT:
             self.camera = zoom(self.camera, -1, self.rcfg)
+        elif action == Action.VIEW:
+            self.gt3 = not self.gt3
         elif action == Action.CAMERA:
             self.camera = toggle_mode(self.camera)
 
@@ -236,7 +239,10 @@ class AgentViewer:
         session = replace(self.core.session, state=self.draw_state)
         self.camera = follow(self.camera, self.draw_state[CAR], self.rcfg, wall_dt)
         steer = np.array([self.core.u[CAR] * self.params.delta_max])
-        draw_frame(self.surface, self.art, session, self.camera, steer, params=self.params)
+        draw_frame(
+            self.surface, self.art, session, self.camera, steer,
+            params=self.params, gt3=self.gt3, brakes=self.core.pedals[:, 1],
+        )
         hud = hud_model(
             self.track, self.core.session, CAR, float(self.core.u[CAR]), float(self.core.pedals[CAR, 0]),
             float(self.core.pedals[CAR, 1]), False, self.fps, self.rt.ratio(), self.paused,

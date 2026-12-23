@@ -1,10 +1,9 @@
 """Benchmark of frame drawing on the technical track at 1600 x 900 (design D14 of add-render).
 
-200 cameras along the track in both camera modes (north up, heading up), each following a
-car at 40 m/s on the centerline (converged camera). Per mode: mean and 95th percentile of
-draw_frame + draw_hud, and of a full frame = advance(k = 17) + draw_frame + draw_hud.
-The target is draw_frame + draw_hud <= 6 ms on average. Drawing goes to an in-memory
-surface (SDL dummy driver), without display.flip.
+Compare diagnostic and GT3 in both camera modes over the same 200 centerline
+poses, varying zoom and brake after 20 warm-up frames. Draw includes the HUD.
+Full frame also includes 17 physics steps and HUD model construction, without
+display.flip. Mean targets are 6 ms for drawing and 16.7 ms for a full frame.
 
 Run from the repository root:  python scripts\\bench_render.py
 """
@@ -15,6 +14,7 @@ import os
 import sys
 import time
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -56,35 +56,39 @@ def main() -> None:
     t_art = (time.perf_counter() - t0) * 1e3
     surf = pygame.Surface((W, H))
     cache = TextCache(cfg.hud_cache_size)
-    controls = make_controls(1, throttle=0.5)
     s_all = np.arange(N_CAMERAS) * track.L / N_CAMERAS
 
     print(f"technical track, {W} x {H}, {N_CAMERAS} cameras per mode, car at {SPEED:g} m/s")
     print(f"TrackArt build: {t_art:.1f} ms ({len(art.poly)} chunks)\n")
-    print(f"{'mode':<12}{'draw mean':>11}{'draw p95':>10}{'frame mean':>12}{'frame p95':>11}{'chunks':>8}")
-    for mode in (NORTH_UP, HEADING_UP):
+    print(f"{'view':<12}{'camera':<10}{'draw mean':>11}{'draw p95':>10}"
+          f"{'frame mean':>12}{'frame p95':>11}{'chunks':>8}")
+    for mode, gt3 in product((NORTH_UP, HEADING_UP), (False, True)):
         draw_ms, frame_ms, chunks = [], [], []
-        for i, s in enumerate(s_all):
-            sess = make_session(track, p, s, 0.0, 0.0, SPEED)
-            sess = replace(sess, steps=np.array([1000 * i + 12345]))          # changing lap time text
-            cam = follow(Camera(0.0, 0.0, 0.0, 1.0, W, H, mode=mode), sess.state[0], cfg, 1e3)
-            chunks.append(art.visible_chunks(cam).size)
-            model = hud_model(track, sess, 0, 0.1, 0.5, 0.0, True, 60.0, 1.0, False)
-            draw_frame(surf, art, sess, cam, params=p)                         # warm caches
-            t0 = time.perf_counter()
-            draw_frame(surf, art, sess, cam, params=p)
-            draw_hud(surf, model, UI_SCALE, cfg, cache)
-            draw_ms.append((time.perf_counter() - t0) * 1e3)
+        for i in range(-20, N_CAMERAS):
+            throttle, brake = (0.0, 0.15) if i % 2 else (0.5, 0.0)
+            controls = make_controls(1, throttle=throttle, brake=brake)
+            sess = make_session(track, p, s_all[i], 0.0, 0.0, SPEED)
+            sess = replace(sess, steps=np.array([1000 * (i + 20) + 12345]))
+            zoom = 1.0 + (cfg.zoom_max - 1.0) * (i % 50) / 49
+            cam = Camera(0.0, 0.0, 0.0, 1.0, W, H, mode=mode, zoom=zoom)
+            cam = follow(cam, sess.state[0], cfg, 1e3)
 
             t0 = time.perf_counter()
             sess2, _ = advance(track, p, sess, controls, K)
-            model = hud_model(track, sess2, 0, 0.1, 0.5, 0.0, True, 60.0, 1.0, False)
-            draw_frame(surf, art, sess2, cam, params=p)
+            model = hud_model(track, sess2, 0, 0.1, throttle, brake, True, 60.0, 1.0, False)
+            t_draw = time.perf_counter()
+            draw_frame(surf, art, sess2, cam, params=p, gt3=gt3, brakes=(brake,))
             draw_hud(surf, model, UI_SCALE, cfg, cache)
-            frame_ms.append((time.perf_counter() - t0) * 1e3)
+            end = time.perf_counter()
+            if i >= 0:
+                draw_ms.append((end - t_draw) * 1e3)
+                frame_ms.append((end - t0) * 1e3)
+                chunks.append(art.visible_chunks(cam).size)
         dm, dp = stats(draw_ms)
         fm, fp = stats(frame_ms)
-        print(f"{mode:<12}{dm:>9.2f}ms{dp:>8.2f}ms{fm:>10.2f}ms{fp:>9.2f}ms{np.mean(chunks):>8.1f}")
+        view = "GT3" if gt3 else "diagnostic"
+        print(f"{view:<12}{mode:<10}{dm:>9.2f}ms{dp:>8.2f}ms"
+              f"{fm:>10.2f}ms{fp:>9.2f}ms{np.mean(chunks):>8.1f}")
 
     # breakdown of the drawing in one typical frame
     sess = make_session(track, p, 500.0, 0.0, 0.0, SPEED)
@@ -99,7 +103,7 @@ def main() -> None:
         "minimap": lambda: draw_minimap(surf, art, sess.state),
         "hud": lambda: draw_hud(surf, model, UI_SCALE, cfg, cache),
     }
-    print("\nbreakdown (s = 500 m, north up, mean of 200):")
+    print("\ndiagnostic breakdown (s = 500 m, north up, mean of 200):")
     for name, fn in parts.items():
         fn()
         t0 = time.perf_counter()

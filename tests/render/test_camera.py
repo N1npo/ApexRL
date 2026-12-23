@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from racing.physics import make_state
+from racing.physics import CarParams, make_state
 from racing.physics import state as st
 from racing.render.camera import (
     HEADING_UP,
@@ -18,6 +18,7 @@ from racing.render.camera import (
     zoom,
 )
 from racing.render.config import RenderConfig
+from racing.render.draw import car_polygons
 
 CFG = RenderConfig()
 
@@ -84,6 +85,28 @@ def test_auto_zoom(mode):
         ahead = (cam.cy - car[st.Y]) + (cam.H / 2) / cam.scale     # look-ahead + visible half-height
         assert ahead >= 2.0 * v
     assert scales[60.0] < scales[10.0]
+
+
+@pytest.mark.parametrize("mode", [NORTH_UP, HEADING_UP])
+@pytest.mark.parametrize("paused", [False, True])
+def test_full_body_at_max_zoom(mode, paused):
+    psi = 1.2
+    cam = Camera(0.0, 0.0, 0.0, 10.0, 1600, 900, mode=mode)
+    if paused:
+        cam, car = _straight(cam, 60.0, psi, 8.0)
+    for _ in range(7):
+        cam = zoom(cam, +1, CFG)
+    if not paused:
+        cam, car = _straight(cam, 60.0, psi, 8.0)
+
+    assert cam.zoom == 4.0
+    assert cam.scale == pytest.approx(4 * 450 / (CFG.view_half_height + 60 * CFG.view_time))
+    body, _ = car_polygons(car[None, :], CarParams(), CFG)
+    sx, sy = world_to_screen(cam, *body[0].T)
+    assert np.all((0 <= sx) & (sx < cam.W))
+    assert np.all((0 <= sy) & (sy < cam.H))
+    dx, dy = cam.cx - car[st.X], cam.cy - car[st.Y]
+    assert math.atan2(dy, dx) == pytest.approx(psi)
 
 
 def test_mode_switch_keeps_centre():

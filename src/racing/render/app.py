@@ -73,6 +73,8 @@ class ManualDriving:
         self.limit = limit
         self.ui_scale = ui_scale
         self.assist = assist
+        self.gt3 = True
+        self.brakes = np.zeros(self.session.n)
         self.paused = False
         self.gear_pending = False
         self.u = 0.0                       # steering position after the rate limit
@@ -91,9 +93,11 @@ class ManualDriving:
             self.gear_pending = True
         elif action == Action.RECOVER:
             self.session = recover(self.track, self.params, self.session, mask)
+            self.brakes[CAR] = 0.0
             self.u = 0.0
         elif action == Action.RESTART:
             self.session = restart(self.track, self.params, self.session, mask)
+            self.brakes[CAR] = 0.0
             self.u = 0.0
         elif action == Action.PAUSE:
             self.paused = not self.paused
@@ -103,6 +107,8 @@ class ManualDriving:
             self.camera = zoom(self.camera, +1, self.rcfg)
         elif action == Action.ZOOM_OUT:
             self.camera = zoom(self.camera, -1, self.rcfg)
+        elif action == Action.VIEW:
+            self.gt3 = not self.gt3
         elif action == Action.CAMERA:
             self.camera = toggle_mode(self.camera)
         elif action == Action.ASSIST:
@@ -134,6 +140,7 @@ class ManualDriving:
                 cmd.throttle, cmd.brake, self.delta, -car[st.GEAR] if self.gear_pending else 0.0,
             )
             self.session, _ = advance(self.track, self.params, self.session, controls, k)
+            self.brakes[CAR] = cmd.brake
             self.gear_pending = False
         if not self.paused:
             self.rt.add(dt_sim, wall_dt)
@@ -145,7 +152,10 @@ class ManualDriving:
         self.camera = follow(self.camera, self.session.state[CAR], self.rcfg, wall_dt)
         steer = np.zeros(self.session.n)
         steer[CAR] = self.delta
-        draw_frame(self.surface, self.art, self.session, self.camera, steer, params=self.params)
+        draw_frame(
+            self.surface, self.art, self.session, self.camera, steer,
+            params=self.params, gt3=self.gt3, brakes=self.brakes,
+        )
         self.hud = hud_model(
             self.track, self.session, CAR, self.u, cmd.throttle, cmd.brake,
             self.assist, self.fps, self.rt.ratio(), self.paused,

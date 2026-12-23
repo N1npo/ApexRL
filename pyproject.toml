@@ -21,3 +21,6 @@ testpaths = ["tests"]
 markers = [
     "slow: long plausibility checks (deselect with -m \"not slow\")",
 ]
+
+[tool.setuptools.package-data]
+"racing.render" = ["assets/*.png"]

@@ -37,6 +37,8 @@ class Camera:
     H: int
     mode: str = NORTH_UP
     zoom: float = 1.0
+    # Zoom events can arrive while following is paused.
+    car_position: tuple[float, float] | None = None
 
 
 def world_to_screen(cam: Camera, x, y):
@@ -70,6 +72,24 @@ def _blend(dt: float, tau: float) -> float:
     return 1.0 - math.exp(-max(dt, 0.0) / tau)
 
 
+def _limit_offset(cam: Camera, cfg: RenderConfig) -> Camera:
+    """Shorten the smoothed lead along its ray until the body fits both screen axes."""
+    if cam.zoom <= 1.0 or cam.car_position is None:
+        return cam
+    x, y = cam.car_position
+    dx, dy = cam.cx - x, cam.cy - y
+    c, s = math.cos(cam.phi), math.sin(cam.phi)
+    radius = math.hypot(cfg.body_length, cfg.body_width) / 2
+    factor = 1.0
+    for offset, size in ((c * dx + s * dy, cam.W), (-s * dx + c * dy, cam.H)):
+        limit = max(0.0, size / (2 * cam.scale) - radius)
+        if abs(offset) > limit:
+            factor = min(factor, limit / abs(offset))
+    if factor == 1.0:
+        return cam
+    return replace(cam, cx=x + factor * dx, cy=y + factor * dy)
+
+
 def follow(cam: Camera, car: np.ndarray, cfg: RenderConfig, dt_wall: float) -> Camera:
     """Camera after ``dt_wall`` seconds of following one car (state row of length 21).
 
@@ -99,13 +119,15 @@ def follow(cam: Camera, car: np.ndarray, cfg: RenderConfig, dt_wall: float) -> C
     a_s = _blend(dt_wall, cfg.tau_scale)
     a_p = _blend(dt_wall, cfg.tau_angle)
     phi = float(wrap_angle(cam.phi + a_p * float(wrap_angle(t_phi - cam.phi))))
-    return replace(
+    updated = replace(
         cam,
+        car_position=(float(car[st.X]), float(car[st.Y])),
         cx=cam.cx + a_c * (tx - cam.cx),
         cy=cam.cy + a_c * (ty - cam.cy),
         scale=cam.scale + a_s * (t_scale - cam.scale),
         phi=phi,
     )
+    return _limit_offset(updated, cfg)
 
 
 def toggle_mode(cam: Camera) -> Camera:
@@ -118,7 +140,7 @@ def zoom(cam: Camera, direction: int, cfg: RenderConfig) -> Camera:
     the factor stays within [zoom_min, zoom_max]."""
     z = cam.zoom * (cfg.zoom_step if direction > 0 else 1.0 / cfg.zoom_step)
     z = min(max(z, cfg.zoom_min), cfg.zoom_max)
-    return replace(cam, zoom=z, scale=cam.scale * z / cam.zoom)
+    return _limit_offset(replace(cam, zoom=z, scale=cam.scale * z / cam.zoom), cfg)
 
 
 def resize(cam: Camera, W: int, H: int) -> Camera:

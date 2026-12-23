@@ -58,6 +58,48 @@ def _app(track, inputs, session=None):
     return ManualDriving(track, P, surf, inputs, session=session, wall_clock=FakeClock(), drive_cfg=DCFG)
 
 
+def test_view_and_applied_brake(track, monkeypatch):
+    from racing.render import app, draw
+
+    inputs = Script(throttle=1.0)
+    driver = _app(track, inputs)
+    frames, colors = [], []
+    color = draw.wheel_color
+
+    def record(*args, gt3, brakes, **kwargs):
+        frames.append((gt3, tuple(brakes)))
+        draw.draw_frame(*args, gt3=gt3, brakes=brakes, **kwargs)
+
+    def wheel(r, cfg):
+        colors.append(color(r, cfg))
+        return colors[-1]
+
+    monkeypatch.setattr(app, "draw_frame", record)
+    monkeypatch.setattr(draw, "wheel_color", wheel)
+    driver.frame()
+    inputs.cmd = Command(0, 0.5, 0)
+    driver.frame()
+    before = driver.session
+    inputs.cmd = Command(0, 0, 0)
+    inputs.press(Action.PAUSE, Action.VIEW)
+    colors.clear()
+    driver.frame()
+    assert len(colors) == 4
+    inputs.press(Action.VIEW)
+    driver.frame()
+    assert driver.session is before
+    inputs.press(Action.PAUSE)
+    driver.frame()
+    assert frames == [(True, (0,)), (True, (0.5,)), (False, (0.5,)), (True, (0.5,)), (True, (0,))]
+    inputs.cmd = Command(0, 0.5, 0)
+    inputs.press(Action.VIEW)
+    driver.frame()
+    inputs.press(Action.PAUSE, Action.RESTART)
+    driver.frame()
+    assert frames[-2:] == [(False, (0.5,)), (False, (0,))]
+    assert colors[-4:] == [driver.rcfg.wheel_neutral] * 4
+
+
 def test_full_throttle_two_seconds(track):
     app = _app(track, Script(throttle=1.0))
     for _ in range(120):

@@ -26,6 +26,7 @@ class Action(enum.Enum):
     PAUSE_ON = "pause_on"      # set (the active pad was disconnected)
     ZOOM_IN = "zoom_in"
     ZOOM_OUT = "zoom_out"
+    VIEW = "view"
     CAMERA = "camera"
     ASSIST = "assist"
     QUIT = "quit"
@@ -52,6 +53,7 @@ KEY_ACTIONS = {
     pygame.K_KP_PLUS: Action.ZOOM_IN,
     pygame.K_MINUS: Action.ZOOM_OUT,
     pygame.K_KP_MINUS: Action.ZOOM_OUT,
+    pygame.K_v: Action.VIEW,
     pygame.K_c: Action.CAMERA,
     pygame.K_TAB: Action.ASSIST,
 }

@@ -178,6 +178,35 @@ def test_quit():
     assert v2.run(max_frames=10) == 0
 
 
+def test_view_and_physical_brake(ring, monkeypatch):
+    frames = []
+    pedals = iter([-0.5, 0.0, -0.5])
+
+    def record(*args, gt3, brakes, **kwargs):
+        frames.append((gt3, tuple(brakes)))
+
+    monkeypatch.setattr("racing.train.watch.draw_frame", record)
+    v, ev = make_viewer(ring, lambda obs: np.array([[0, next(pedals)]]))
+    v.frame()
+    ev.key(pygame.K_p)
+    v.frame()
+    ev.key(pygame.K_v)
+    v.frame()
+    assert v.ticks == 1
+    ev.key(pygame.K_p)
+    v.frame()
+    ev.key(pygame.K_v)
+    v.frame()
+    ev.key(pygame.K_p)
+    v.frame()
+    ev.key(pygame.K_RETURN)
+    v.frame()
+    assert frames == [
+        (True, (0.15,)), (True, (0.15,)), (False, (0.15,)), (False, (0,)),
+        (True, (0.15,)), (True, (0.15,)), (True, (0,)),
+    ]
+
+
 def test_lap_times_match_evaluate(ring):
     policy, holder = lane_policy(20.0)
     core = RaceEnvCore(ring, P, 1, CFG)
@@ -185,12 +214,29 @@ def test_lap_times_match_evaluate(ring):
     res = evaluate(core, policy)
     assert res.reason == "done"
 
-    policy, holder = lane_policy(20.0)
-    v, _ = make_viewer(ring, policy, holder, speed=20.0)
-    for _ in range(2000):
+    def drive(actions):
+        policy, holder = lane_policy(20.0)
+
+        def recorded(obs):
+            actions.append(policy(obs).copy())
+            return actions[-1]
+
+        return make_viewer(ring, recorded, holder, speed=20.0)
+
+    actions, reference = [], []
+    v, events = drive(actions)
+    baseline, _ = drive(reference)
+    for i in range(2000):
+        if i in (2, 5):
+            events.key(pygame.K_v)
+        baseline.frame()
         v.frame()
+        assert v.reason == baseline.reason and v.ticks == baseline.ticks
+        np.testing.assert_array_equal(v.core.session.state, baseline.core.session.state)
         if len(v.laps) >= 2:
             break
+    assert v.laps == baseline.laps
+    np.testing.assert_array_equal(actions, reference)
     assert v.laps[0] == (res.lap1, res.lap1_valid)
     assert v.laps[1] == (res.lap2, res.lap2_valid)
     text = v.overlay_text()

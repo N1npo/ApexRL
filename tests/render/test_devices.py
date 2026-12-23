@@ -131,6 +131,7 @@ def test_button_actions_once(dev, b, action):
 
 
 def test_layout():
+    assert KEY_ACTIONS[pygame.K_v] == Action.VIEW
     assert KEY_ACTIONS[pygame.K_r] == Action.GEAR
     assert KEY_ACTIONS[pygame.K_BACKSPACE] == Action.RECOVER
     assert KEY_ACTIONS[pygame.K_RETURN] == Action.RESTART
