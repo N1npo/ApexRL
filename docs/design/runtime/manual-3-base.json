@@ -1,0 +1,358 @@
+{
+  "setup_ms": 6590.891,
+  "rss_before_mib": 73.48,
+  "requested": "forest",
+  "actual": "forest",
+  "valid": true,
+  "warnings": [],
+  "renderer": "OpenCV",
+  "client": "manual",
+  "source": "runtime-input.csv",
+  "detail": false,
+  "code_sha256": "00fcaf41f39ca7811cd645be10ffe02946bfaf9858ea6b8cb52db48209130a6a",
+  "simulation_clock": "60Hz trace",
+  "source_sha256": "f38fb14fb3436ebdebaf40b5382dca38a9cdf743547c9a466c24f47b87dba573",
+  "revision": "7717b34f4327b6b713c34af6eb17b7a310fa49d6",
+  "os": "Windows-11-10.0.26200-SP0",
+  "cpu": "AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD",
+  "python": "3.13.3",
+  "pygame": "2.6.1",
+  "numpy": "2.5.4",
+  "ui_scale": 1.25,
+  "fps": 60,
+  "size": [
+    1600,
+    900
+  ],
+  "track": "technical",
+  "camera": "heading",
+  "device": "cpu",
+  "opencv": "5.1.0",
+  "seconds": 60.0,
+  "wall_s": 60.43121400000018,
+  "rt": 0.9928643829660583,
+  "steps": 60000,
+  "tick_error": -431.21400000018184,
+  "presentation_drift_ms": -431.21400000018184,
+  "off": false,
+  "finish_m": 2170.9226766446545,
+  "cache_bytes": 290937760,
+  "first_frame_ms": 80.6600999994771,
+  "scored_m": 1911.9503725590785,
+  "rss_after_mib": 379.12,
+  "all": {
+    "frames": 3600,
+    "ticks": 60000,
+    "intervals": 3599,
+    "interval_median": 16.6704,
+    "interval": {
+      "mean": 16.7687,
+      "p95": 17.4096
+    },
+    "late_pct": 0.08335648791330925,
+    "with_tick": {
+      "mean": 11.9327,
+      "p95": 15.1632
+    },
+    "without_tick": null,
+    "stages": {
+      "draw": {
+        "mean": 7.306,
+        "p95": 9.9287
+      },
+      "flip": {
+        "mean": 0.988,
+        "p95": 1.4494
+      },
+      "instruments": {
+        "mean": 2.6036,
+        "p95": 3.8408
+      },
+      "other": {
+        "mean": 0.3109,
+        "p95": 0.3912
+      },
+      "tick": {
+        "mean": 4.3158,
+        "p95": 5.5393
+      },
+      "wait": {
+        "mean": 3.7941,
+        "p95": 6.6426
+      },
+      "work": {
+        "mean": 11.9327,
+        "p95": 15.1632
+      },
+      "world": {
+        "mean": 4.7024,
+        "p95": 7.1401
+      },
+      "policy": null
+    },
+    "late_stages": {
+      "draw": {
+        "mean": 10.8435,
+        "p95": 16.2315
+      },
+      "flip": {
+        "mean": 1.5048,
+        "p95": 2.4155
+      },
+      "instruments": {
+        "mean": 3.0691,
+        "p95": 3.8018
+      },
+      "other": {
+        "mean": 47.0244,
+        "p95": 76.0301
+      },
+      "tick": {
+        "mean": 10.1088,
+        "p95": 19.686
+      },
+      "wait": {
+        "mean": 0.0037,
+        "p95": 0.0045
+      },
+      "work": {
+        "mean": 67.9766,
+        "p95": 87.9143
+      },
+      "world": {
+        "mean": 7.7744,
+        "p95": 12.4298
+      }
+    }
+  },
+  "first20": {
+    "frames": 1187,
+    "ticks": 19783,
+    "intervals": 1186,
+    "interval_median": 16.6814,
+    "interval": {
+      "mean": 16.7905,
+      "p95": 17.4
+    },
+    "late_pct": 0.08431703204047217,
+    "with_tick": {
+      "mean": 12.1503,
+      "p95": 15.4042
+    },
+    "without_tick": null,
+    "stages": {
+      "draw": {
+        "mean": 7.4793,
+        "p95": 10.2971
+      },
+      "flip": {
+        "mean": 0.9933,
+        "p95": 1.3999
+      },
+      "instruments": {
+        "mean": 2.3042,
+        "p95": 3.4908
+      },
+      "other": {
+        "mean": 0.3253,
+        "p95": 0.4126
+      },
+      "tick": {
+        "mean": 4.3458,
+        "p95": 5.5494
+      },
+      "wait": {
+        "mean": 3.63,
+        "p95": 5.9162
+      },
+      "work": {
+        "mean": 12.1503,
+        "p95": 15.4042
+      },
+      "world": {
+        "mean": 5.175,
+        "p95": 7.5103
+      }
+    },
+    "late_stages": {
+      "draw": {
+        "mean": 8.2577,
+        "p95": 8.2577
+      },
+      "flip": {
+        "mean": 1.1692,
+        "p95": 1.1692
+      },
+      "instruments": {
+        "mean": 3.1849,
+        "p95": 3.1849
+      },
+      "other": {
+        "mean": 63.2219,
+        "p95": 63.2219
+      },
+      "tick": {
+        "mean": 4.3178,
+        "p95": 4.3178
+      },
+      "wait": {
+        "mean": 0.0031,
+        "p95": 0.0031
+      },
+      "work": {
+        "mean": 75.7974,
+        "p95": 75.7974
+      },
+      "world": {
+        "mean": 5.0728,
+        "p95": 5.0728
+      }
+    }
+  },
+  "filled": {
+    "frames": 2413,
+    "ticks": 40217,
+    "intervals": 2412,
+    "interval_median": 16.6659,
+    "interval": {
+      "mean": 16.7579,
+      "p95": 17.4104
+    },
+    "late_pct": 0.08291873963515754,
+    "with_tick": {
+      "mean": 11.8256,
+      "p95": 15.0358
+    },
+    "without_tick": null,
+    "stages": {
+      "draw": {
+        "mean": 7.2207,
+        "p95": 9.6958
+      },
+      "flip": {
+        "mean": 0.9853,
+        "p95": 1.4827
+      },
+      "instruments": {
+        "mean": 2.7509,
+        "p95": 3.9321
+      },
+      "other": {
+        "mean": 0.3039,
+        "p95": 0.3817
+      },
+      "tick": {
+        "mean": 4.3011,
+        "p95": 5.518
+      },
+      "wait": {
+        "mean": 3.8748,
+        "p95": 6.8025
+      },
+      "work": {
+        "mean": 11.8256,
+        "p95": 15.0358
+      },
+      "world": {
+        "mean": 4.4698,
+        "p95": 6.9428
+      }
+    },
+    "late_stages": {
+      "draw": {
+        "mean": 12.1364,
+        "p95": 16.6194
+      },
+      "flip": {
+        "mean": 1.6726,
+        "p95": 2.4659
+      },
+      "instruments": {
+        "mean": 3.0112,
+        "p95": 3.7844
+      },
+      "other": {
+        "mean": 38.9256,
+        "p95": 73.6004
+      },
+      "tick": {
+        "mean": 13.0043,
+        "p95": 20.5212
+      },
+      "wait": {
+        "mean": 0.0039,
+        "p95": 0.0046
+      },
+      "work": {
+        "mean": 64.0662,
+        "p95": 86.7412
+      },
+      "world": {
+        "mean": 9.1252,
+        "p95": 12.835
+      }
+    }
+  },
+  "start_section": {
+    "frames": 406,
+    "ticks": 6766,
+    "intervals": 405,
+    "interval_median": 16.6792,
+    "interval": {
+      "mean": 16.6695,
+      "p95": 17.3118
+    },
+    "late_pct": 0.0,
+    "with_tick": {
+      "mean": 11.6206,
+      "p95": 15.1295
+    },
+    "without_tick": null,
+    "stages": {
+      "draw": {
+        "mean": 7.1051,
+        "p95": 10.5045
+      },
+      "flip": {
+        "mean": 0.9679,
+        "p95": 1.3896
+      },
+      "instruments": {
+        "mean": 1.697,
+        "p95": 2.5391
+      },
+      "other": {
+        "mean": 0.2528,
+        "p95": 0.3893
+      },
+      "tick": {
+        "mean": 4.2627,
+        "p95": 5.1899
+      },
+      "wait": {
+        "mean": 4.1729,
+        "p95": 6.5148
+      },
+      "work": {
+        "mean": 11.6206,
+        "p95": 15.1295
+      },
+      "world": {
+        "mean": 5.4082,
+        "p95": 9.0561
+      }
+    },
+    "late_stages": {
+      "draw": null,
+      "flip": null,
+      "instruments": null,
+      "other": null,
+      "tick": null,
+      "wait": null,
+      "work": null,
+      "world": null
+    }
+  },
+  "repeat_section": null,
+  "repeat": null
+}

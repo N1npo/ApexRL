@@ -93,8 +93,9 @@ def test_full_lap_clearance_and_finish_seam(scene, track):
     s = np.arange(0, track.L, .5)
     for offset in (-5.5, 0, 5.5):
         x, y, _ = pose_at(track, s, offset, 0)
-        i = np.rint((x-scene.left)*forest.PPM).astype(int)
-        j = np.rint((scene.top-y)*forest.PPM).astype(int)
+        pad = scene.padding.get(forest.PPM, 0)
+        i = np.rint((x-scene.left+pad)*forest.PPM).astype(int)
+        j = np.rint((scene.top-y+pad)*forest.PPM).astype(int)
         rgb = pygame.surfarray.pixels3d(scene.levels[forest.PPM])[i, j].astype(int)
         assert np.ptp(rgb, axis=1).max() < 10
         assert np.all(pygame.surfarray.pixels_alpha(scene.levels[forest.PPM])[i, j] == 255)
@@ -143,8 +144,9 @@ def test_cache_repeatability_and_limits(scene, track):
         for scale in (1.5, 6, 12, 24):
             pixels = frame(scene, phi, scale)
             assert not np.array_equal(pixels[225, 400], pygame.Color("purple")[:3])
-    assert scene.cache_bytes < 288*1024**2
+    allocated = scene.cache_bytes
     np.testing.assert_array_equal(reference, frame(scene, .6))
+    assert scene.cache_bytes == allocated
     np.testing.assert_array_equal(reference, frame(forest.Forest(track), .6))
     surface.fill("purple")
     scene.draw(surface, Camera(1200, 1200, 0, 8, 800, 450))

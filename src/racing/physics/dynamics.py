@@ -80,7 +80,6 @@ def _step_inplace(s: np.ndarray, u: _ControlTerms, p: CarParams, k: _StepConsts)
     """Advance the state array ``s`` (owned by the caller) by one step, in place."""
     dt = k.dt
     vx, vy, r = s[:, st.VX], s[:, st.VY], s[:, st.R]
-    psi = s[:, st.PSI]
     omega = s[:, st.OMEGA]
     radius = p.wheel_radius
     x_w, y_w = p.wheel_x, p.wheel_y
@@ -127,13 +126,19 @@ def _step_inplace(s: np.ndarray, u: _ControlTerms, p: CarParams, k: _StepConsts)
     fx_w = fx + f_rr
     fxb = cos_d * fx_w - sin_d * fy
     fyb = sin_d * fx_w + cos_d * fy
+    # Avoid allocating single-element arrays for every body operation in
+    # interactive sessions. Keep the same float64 arithmetic and sum order.
+    row = 0 if len(s) == 1 else slice(None)
+    if row == 0:
+        vx, vy, r = vx[0], vy[0], r[0]
+    psi = s[row, st.PSI]
     speed = np.hypot(vx, vy)
     k_drag = 0.5 * p.rho * p.CdA * speed
     # explicit wheel-by-wheel sums keep batch and single-car results identical
-    fx_tot = fxb[:, 0] + fxb[:, 1] + fxb[:, 2] + fxb[:, 3] - k_drag * vx
-    fy_tot = fyb[:, 0] + fyb[:, 1] + fyb[:, 2] + fyb[:, 3] - k_drag * vy
+    fx_tot = fxb[row, 0] + fxb[row, 1] + fxb[row, 2] + fxb[row, 3] - k_drag * vx
+    fy_tot = fyb[row, 0] + fyb[row, 1] + fyb[row, 2] + fyb[row, 3] - k_drag * vy
     mz_i = x_w * fyb - y_w * fxb
-    mz = mz_i[:, 0] + mz_i[:, 1] + mz_i[:, 2] + mz_i[:, 3]
+    mz = mz_i[row, 0] + mz_i[row, 1] + mz_i[row, 2] + mz_i[row, 3]
 
     ax_cg = fx_tot / p.m
     ay_cg = fy_tot / p.m
@@ -144,19 +149,19 @@ def _step_inplace(s: np.ndarray, u: _ControlTerms, p: CarParams, k: _StepConsts)
     # 8. pose with the new velocities
     psi_new = psi + dt * r_new
     cp, sp = np.cos(psi_new), np.sin(psi_new)
-    s[:, st.X] += dt * (vx_new * cp - vy_new * sp)
-    s[:, st.Y] += dt * (vx_new * sp + vy_new * cp)
-    s[:, st.PSI] = psi_new
+    s[row, st.X] += dt * (vx_new * cp - vy_new * sp)
+    s[row, st.Y] += dt * (vx_new * sp + vy_new * cp)
+    s[row, st.PSI] = psi_new
 
     # 9. load-transfer filter (used by the next step)
     # loads.filter_accel with the gain precomputed: a_f += (1 - e^(-dt/tau))(a - a_f)
-    ax_f, ay_f = s[:, st.AX_F], s[:, st.AY_F]
-    s[:, st.AX_F] = ax_f + k.accel_filter_gain * (ax_cg - ax_f)
-    s[:, st.AY_F] = ay_f + k.accel_filter_gain * (ay_cg - ay_f)
+    ax_f, ay_f = s[row, st.AX_F], s[row, st.AY_F]
+    s[row, st.AX_F] = ax_f + k.accel_filter_gain * (ax_cg - ax_f)
+    s[row, st.AY_F] = ay_f + k.accel_filter_gain * (ay_cg - ay_f)
 
-    s[:, st.VX] = vx_new
-    s[:, st.VY] = vy_new
-    s[:, st.R] = r_new
+    s[row, st.VX] = vx_new
+    s[row, st.VY] = vy_new
+    s[row, st.R] = r_new
     s[:, st.OMEGA] = omega_new
     s[:, st.KAPPA] = kappa_new
     s[:, st.ALPHA] = alpha_new

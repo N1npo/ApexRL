@@ -252,6 +252,28 @@ class Forest:
             image = self.levels[k]
             k //= 2
             self.levels[k] = pygame.transform.smoothscale_by(image, .5)
+        self.padding = {}
+        if self._cv is not None:
+            self._extend_levels()
+
+    def _extend_levels(self):
+        """Composite the distant forest once instead of warping two full frames.
+
+        At 1600x900 the viewport radius is about 690 pixels. At the smallest
+        scale for each level it spans 690*sqrt(2)/k metres. The road map
+        already includes 128 m on each side.
+        """
+        for k, image in self.levels.items():
+            pad = min(1536-self.top, math.ceil(700*math.sqrt(2)/k) - 96)
+            region = pygame.Rect(1536+self.left-pad, 1536-self.top-pad,
+                                 self.width+2*pad, self.height+2*pad)
+            # Match warpAffine's pixel-centre convention at the fade boundary.
+            layer = pygame.Surface((region.w*k, region.h*k), pygame.SRCALPHA)
+            self._cv.resize(self._pixels(self.backdrop)[region.top:region.bottom, region.left:region.right],
+                            layer.get_size(), dst=self._pixels(layer), interpolation=self._cv.INTER_LINEAR)
+            layer.blit(image, (pad*k, pad*k), special_flags=pygame.BLEND_ALPHA_SDL2)
+            self.levels[k] = layer
+            self.padding[k] = pad
 
     @property
     def cache_bytes(self):
@@ -305,13 +327,15 @@ class Forest:
         x, y = cam.cx-self.left, self.top-cam.cy
         if x+dx < 0 or y+dy < 0 or x-dx > self.width or y-dy > self.height:
             return
-        interior = min(x-dx, y-dy, self.width-x-dx, self.height-y-dy) >= FADE+2
+        target = cam.scale if self._cv is not None else .56*cam.scale
+        k = min(self.levels, key=lambda n: abs(math.log2(target/n)))
+        pad = self.padding.get(k, 0) if self.backdrop is not None else 0
+        margin = min(x-dx, y-dy, self.width-x-dx, self.height-y-dy)
+        interior = margin+pad >= (2 if pad else FADE+2)
         if self.backdrop is not None and not interior:
             self._project(surface, cam, dx, dy, -1536, 1536, self.backdrop, 1,
                           abs(cam.cx)+dx < 1535 and abs(cam.cy)+dy < 1535)
-        target = cam.scale if self._cv is not None else .56*cam.scale
-        k = min(self.levels, key=lambda n: abs(math.log2(target/n)))
-        self._project(surface, cam, dx, dy, self.left, self.top, self.levels[k], k,
+        self._project(surface, cam, dx, dy, self.left-pad, self.top+pad, self.levels[k], k,
                       interior and self.backdrop is not None)
 
     def _project(self, surface, cam, dx, dy, origin_x, origin_y, image, k, direct):

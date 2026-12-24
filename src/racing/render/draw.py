@@ -76,6 +76,8 @@ class TrackArt:
             both = np.concatenate([lc, rc])
             boxes.append([both[:, 0].min(), both[:, 1].min(), both[:, 0].max(), both[:, 1].max()])
         self.boxes = np.array(boxes)
+        self.box_centres = (self.boxes[:, :2] + self.boxes[:, 2:]) * .5
+        self.box_radii = (self.boxes[:, 2:] - self.boxes[:, :2]) * .5
 
         s = np.asarray(track.minisector_s, dtype=np.float64)
         seg = np.minimum((s / track.ds).astype(np.int64), m - 1)
@@ -187,6 +189,13 @@ def _smooth_track(surface, art, cam, chunks, marks):
     covered = art.forest is not None and art.forest.covers(cam)
     if covered:
         art.forest.draw(surface, cam)
+        # A circle around a wide viewport also selects long stretches of
+        # invisible road. Reject their strokes before building AA ribbons.
+        ids = np.asarray(chunks)
+        centres = (art.box_centres[ids] - origin) @ transform
+        radii = art.box_radii[ids] @ np.abs(transform)
+        outside = np.abs(centres) - radii > center + c.edge_width_px + 3
+        chunks = ids[~outside.any(axis=1)]
     outlines = []
     for i in chunks:
         poly = (art.poly[i] - origin) @ transform + center
