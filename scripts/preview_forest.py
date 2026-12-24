@@ -15,6 +15,7 @@ import pygame
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from racing.render import dpi
+from racing.render.window import set_app_icon
 from racing.render.camera import follow, HEADING_UP, NORTH_UP
 from racing.render.forest import Forest, Hairpin
 from racing.train.watch import Action
@@ -154,6 +155,7 @@ def main():
     run = load_run(ROOT / "runs/mirror-scratch-05", "step_12001280.zip", device="cpu")
     dpi.enable_dpi_awareness()
     pygame.init()
+    set_app_icon()
     if args.capture:
         capture(run)
         return

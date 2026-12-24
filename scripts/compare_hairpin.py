@@ -94,8 +94,11 @@ def world(rows, smooth, frames):
 
 def play(rows, frames):
     """Lock both views to the same recorded frame, doubling pixels for inspection."""
+    from racing.render.window import set_app_icon
+
     pygame.display.init()
     try:
+        set_app_icon()
         screen = pygame.display.set_mode((1280, 480))
         pygame.display.set_caption("Technical | Before / After | Space: pause   Esc: exit")
         clock = pygame.time.Clock()

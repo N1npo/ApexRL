@@ -1,0 +1,310 @@
+{
+  "setup_ms": 5720.181,
+  "rss_before_mib": 74.96,
+  "requested": "forest",
+  "actual": "forest",
+  "valid": true,
+  "warnings": [],
+  "renderer": "OpenCV",
+  "client": "manual",
+  "source": "runtime-input.csv",
+  "detail": true,
+  "source_sha256": "f38fb14fb3436ebdebaf40b5382dca38a9cdf743547c9a466c24f47b87dba573",
+  "revision": "7717b34f4327b6b713c34af6eb17b7a310fa49d6",
+  "os": "Windows-11-10.0.26200-SP0",
+  "cpu": "AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD",
+  "python": "3.13.3",
+  "pygame": "2.6.1",
+  "numpy": "2.5.4",
+  "ui_scale": 1.25,
+  "fps": 60,
+  "size": [
+    1600,
+    900
+  ],
+  "track": "technical",
+  "camera": "heading",
+  "device": "cpu",
+  "opencv": "5.1.0",
+  "seconds": 60.0,
+  "wall_s": 60.128428200000144,
+  "rt": 0.9978641018259622,
+  "steps": 60000,
+  "tick_error": -128.428200000144,
+  "presentation_drift_ms": -128.428200000144,
+  "off": false,
+  "finish_m": 2170.9226766446545,
+  "cache_bytes": 290937760,
+  "rss_after_mib": 381.13,
+  "all": {
+    "frames": 3600,
+    "ticks": 60000,
+    "intervals": 3599,
+    "interval_median": 16.6713,
+    "interval": {
+      "mean": 16.6848,
+      "p95": 17.3769
+    },
+    "late_pct": 0.0,
+    "with_tick": {
+      "mean": 10.9442,
+      "p95": 13.0598
+    },
+    "without_tick": null,
+    "stages": {
+      "draw": {
+        "mean": 6.4562,
+        "p95": 8.3022
+      },
+      "flip": {
+        "mean": 1.388,
+        "p95": 2.2944
+      },
+      "forest": {
+        "mean": 2.4602,
+        "p95": 3.5957
+      },
+      "graphs": {
+        "mean": 0.508,
+        "p95": 0.6839
+      },
+      "input": {
+        "mean": 0.0287,
+        "p95": 0.0435
+      },
+      "instruments": {
+        "mean": 1.614,
+        "p95": 2.0881
+      },
+      "other": {
+        "mean": 0.1251,
+        "p95": 0.1653
+      },
+      "physics": {
+        "mean": 3.3907,
+        "p95": 3.9494
+      },
+      "readings": {
+        "mean": 0.0566,
+        "p95": 0.0762
+      },
+      "sample": {
+        "mean": 0.0448,
+        "p95": 0.0582
+      },
+      "tick": {
+        "mean": 0.8421,
+        "p95": 0.9885
+      },
+      "wait": {
+        "mean": 4.2943,
+        "p95": 6.598
+      },
+      "work": {
+        "mean": 10.9442,
+        "p95": 13.0598
+      },
+      "world": {
+        "mean": 1.874,
+        "p95": 2.7555
+      }
+    },
+    "late_stages": {
+      "draw": null,
+      "flip": null,
+      "forest": null,
+      "graphs": null,
+      "input": null,
+      "instruments": null,
+      "other": null,
+      "physics": null,
+      "readings": null,
+      "sample": null,
+      "tick": null,
+      "wait": null,
+      "work": null,
+      "world": null
+    }
+  },
+  "first20": {
+    "frames": 1192,
+    "ticks": 19866,
+    "intervals": 1191,
+    "interval_median": 16.676,
+    "interval": {
+      "mean": 16.722,
+      "p95": 17.7272
+    },
+    "late_pct": 0.0,
+    "with_tick": {
+      "mean": 11.0616,
+      "p95": 13.8974
+    },
+    "without_tick": null,
+    "stages": {
+      "draw": {
+        "mean": 6.6956,
+        "p95": 9.3042
+      },
+      "flip": {
+        "mean": 1.7655,
+        "p95": 2.5025
+      },
+      "forest": {
+        "mean": 3.0884,
+        "p95": 5.2359
+      },
+      "graphs": {
+        "mean": 0.4197,
+        "p95": 0.5808
+      },
+      "input": {
+        "mean": 0.0316,
+        "p95": 0.0481
+      },
+      "instruments": {
+        "mean": 1.5419,
+        "p95": 2.0644
+      },
+      "other": {
+        "mean": 0.1239,
+        "p95": 0.1725
+      },
+      "physics": {
+        "mean": 3.2776,
+        "p95": 3.7972
+      },
+      "readings": {
+        "mean": 0.0583,
+        "p95": 0.079
+      },
+      "sample": {
+        "mean": 0.0439,
+        "p95": 0.0586
+      },
+      "tick": {
+        "mean": 0.8307,
+        "p95": 1.0199
+      },
+      "wait": {
+        "mean": 3.8684,
+        "p95": 6.1957
+      },
+      "work": {
+        "mean": 11.0616,
+        "p95": 13.8974
+      },
+      "world": {
+        "mean": 1.6455,
+        "p95": 2.0258
+      }
+    },
+    "late_stages": {
+      "draw": null,
+      "flip": null,
+      "forest": null,
+      "graphs": null,
+      "input": null,
+      "instruments": null,
+      "other": null,
+      "physics": null,
+      "readings": null,
+      "sample": null,
+      "tick": null,
+      "wait": null,
+      "work": null,
+      "world": null
+    }
+  },
+  "filled": {
+    "frames": 2408,
+    "ticks": 40134,
+    "intervals": 2407,
+    "interval_median": 16.6699,
+    "interval": {
+      "mean": 16.6663,
+      "p95": 17.3048
+    },
+    "late_pct": 0.0,
+    "with_tick": {
+      "mean": 10.8861,
+      "p95": 12.9992
+    },
+    "without_tick": null,
+    "stages": {
+      "draw": {
+        "mean": 6.3378,
+        "p95": 8.2377
+      },
+      "flip": {
+        "mean": 1.2011,
+        "p95": 1.8232
+      },
+      "forest": {
+        "mean": 2.1493,
+        "p95": 3.4018
+      },
+      "graphs": {
+        "mean": 0.5517,
+        "p95": 0.7095
+      },
+      "input": {
+        "mean": 0.0273,
+        "p95": 0.042
+      },
+      "instruments": {
+        "mean": 1.6498,
+        "p95": 2.0951
+      },
+      "other": {
+        "mean": 0.1256,
+        "p95": 0.1615
+      },
+      "physics": {
+        "mean": 3.4467,
+        "p95": 3.9732
+      },
+      "readings": {
+        "mean": 0.0558,
+        "p95": 0.0739
+      },
+      "sample": {
+        "mean": 0.0452,
+        "p95": 0.0579
+      },
+      "tick": {
+        "mean": 0.8477,
+        "p95": 0.9788
+      },
+      "wait": {
+        "mean": 4.5051,
+        "p95": 6.6534
+      },
+      "work": {
+        "mean": 10.8861,
+        "p95": 12.9992
+      },
+      "world": {
+        "mean": 1.987,
+        "p95": 2.8051
+      }
+    },
+    "late_stages": {
+      "draw": null,
+      "flip": null,
+      "forest": null,
+      "graphs": null,
+      "input": null,
+      "instruments": null,
+      "other": null,
+      "physics": null,
+      "readings": null,
+      "sample": null,
+      "tick": null,
+      "wait": null,
+      "work": null,
+      "world": null
+    }
+  },
+  "repeat": null
+}

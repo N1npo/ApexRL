@@ -1,5 +1,7 @@
 # <img src="src/racing/render/assets/apexrl.png" width="40" height="40" align="absmiddle" alt=""> ApexRL
 
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/N1npo/ApexRL/releases/tag/v0.1.0)
+
 ![ApexRL: гоночный автомобиль на лесной трассе с визуализацией лучей и траекторий агента](docs/design/apexrl-banner.png)
 
 **ApexRL** сочетает 2D-симулятор гоночного автомобиля и среду обучения с подкреплением (RL). Здесь можно самому проехать трассу или обучить агента находить быструю траекторию и улучшать время круга.
@@ -63,5 +65,6 @@ python -m racing.train --name tech-s0 --seed 0
 | [Трассы и хронометраж](docs/tracks.md) | Геометрия, положение машины, минисекторы и время круга |
 | [Гоночная сессия](docs/simulation.md) | Симуляция машин, события, правила круга и API |
 | [Обучение агента](docs/training.md) | Среда Gymnasium, PPO, оценка и просмотр моделей |
-| [Эксперименты](docs/experiments.md) | Результаты обучения и приоритеты |
+| [План развития](docs/roadmap.md) | Приоритеты, лаунчер, обновление интерфейса и дальнейшие направления |
+| [Эксперименты](docs/experiments.md) | Результаты обучения и замеры управления |
 | [Разработка](docs/development.md) | Архитектура, тесты, эталоны, бенчмарки и OpenSpec |
