@@ -1,5 +1,7 @@
 # <img src="src/racing/render/assets/apexrl.png" width="40" height="40" align="absmiddle" alt=""> ApexRL
 
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/N1npo/ApexRL/releases/tag/v0.1.0)
+
 ![ApexRL: гоночный автомобиль на лесной трассе с визуализацией лучей и траекторий агента](docs/design/apexrl-banner.png)
 
 **ApexRL** сочетает 2D-симулятор гоночного автомобиля и среду обучения с подкреплением (RL). Здесь можно самому проехать трассу или обучить агента находить быструю траекторию и улучшать время круга.
