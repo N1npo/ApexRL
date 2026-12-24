@@ -1,6 +1,6 @@
 # Technical hairpin · mirror-scratch-05 · step_12001280.zip
 
-**Package version:** `0.1.0` (before the first release). **Report and implementation:** 2026-12-23, commit `6524136`; baseline `4953d93`.
+**Package version:** `0.1.0`. **Report and implementation:** 2026-12-23, commit `6524136`; baseline `4953d93`.
 
 Baseline 4953d93. Replay with `.venv/Scripts/python.exe scripts/compare_hairpin.py`. Add `--record` only to replace hairpin.json from the CPU policy (seed 0, watch at 60 Hz).
 
