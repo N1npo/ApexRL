@@ -67,3 +67,5 @@ E измеряет, насколько изменения RGB между сос�
 .venv\Scripts\python.exe scripts\bench_windows.py --mode smooth --output .venv/gt3-smooth-windows.json
 .venv\Scripts\python.exe -m pytest --basetemp=".venv/render-tests-$([guid]::NewGuid())"
 ```
+
+**Версия пакета:** `0.1.0`. **Отчёт и реализация:** 2026-12-23, коммит `6524136`; исходный коммит `4953d93`.

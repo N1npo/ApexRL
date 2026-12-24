@@ -1,5 +1,7 @@
 # Technical hairpin · mirror-scratch-05 · step_12001280.zip
 
+**Package version:** `0.1.0`. **Report and implementation:** 2026-12-23, commit `6524136`; baseline `4953d93`.
+
 Baseline 4953d93. Replay with `.venv/Scripts/python.exe scripts/compare_hairpin.py`. Add `--record` only to replace hairpin.json from the CPU policy (seed 0, watch at 60 Hz).
 
 273 frames, 1944 to 2216. SHA-256 of concatenated 1600×900 RGB frames, verified over two passes per path.

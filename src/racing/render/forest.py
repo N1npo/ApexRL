@@ -14,6 +14,15 @@ ASSETS = Path(__file__).with_name("assets")
 PPM = 8
 APPROACH = 100
 FADE = 30
+ROAD_MAP_MARGIN_M = 128
+ROAD_MAP_EXTRA_M = 2
+BACKDROP_TILE_SIZE_M = 192  # Backdrop resolution is 1 pixel per metre.
+BACKDROP_TILES_PER_AXIS = 16
+BACKDROP_SIZE_M = BACKDROP_TILE_SIZE_M * BACKDROP_TILES_PER_AXIS
+BACKDROP_HALF_SIZE_M = BACKDROP_SIZE_M // 2
+BACKDROP_FILTER_MARGIN_M = 1
+CACHE_VIEW_RADIUS_PX = 700  # Reference world viewport at 1600x900.
+CACHE_ROAD_MARGIN_M = ROAD_MAP_MARGIN_M - 32
 
 
 @dataclass(frozen=True)
@@ -68,10 +77,10 @@ class Landscape:
 
     def __init__(self, track):
         self.track = track
-        self.left = math.floor(track.x.min()) - 128
-        self.top = math.ceil(track.y.max()) + 128
+        self.left = math.floor(track.x.min()) - ROAD_MAP_MARGIN_M
+        self.top = math.ceil(track.y.max()) + ROAD_MAP_MARGIN_M
         self.rng = np.random.default_rng(911)
-        self.size = tuple((math.ceil(np.ptp(axis))+258)*PPM for axis in (track.x, track.y))
+        self.size = tuple((math.ceil(np.ptp(axis))+2*ROAD_MAP_MARGIN_M+ROAD_MAP_EXTRA_M)*PPM for axis in (track.x, track.y))
         self.scene = pygame.Surface(self.size, pygame.SRCALPHA)
         self.s = np.linspace(0, track.L, math.ceil(track.L/.4)+1)
         self.wl = np.interp(self.s, track.s, track.w_left)
@@ -241,12 +250,12 @@ class Forest:
         self.buffer = None
         self.levels = {PPM: scene.bake()}
         # Low-resolution forest beyond the road map for wide/zoomed-out cameras.
-        self.backdrop = pygame.Surface((3072, 3072), pygame.SRCALPHA)
-        tile = pygame.transform.smoothscale(pygame.image.load(ASSETS / "woodland.png"), (192, 192))
+        self.backdrop = pygame.Surface((BACKDROP_SIZE_M, BACKDROP_SIZE_M), pygame.SRCALPHA)
+        tile = pygame.transform.smoothscale(pygame.image.load(ASSETS / "woodland.png"), (BACKDROP_TILE_SIZE_M, BACKDROP_TILE_SIZE_M))
         variants = [pygame.transform.flip(tile, i & 1, i >> 1) for i in range(4)]
-        for i in range(16):
-            for j in range(16):
-                self.backdrop.blit(variants[i%2+2*(j%2)], (192*i, 192*j))
+        for i in range(BACKDROP_TILES_PER_AXIS):
+            for j in range(BACKDROP_TILES_PER_AXIS):
+                self.backdrop.blit(variants[i%2+2*(j%2)], (BACKDROP_TILE_SIZE_M*i, BACKDROP_TILE_SIZE_M*j))
         k = PPM
         while k > 1:
             image = self.levels[k]
@@ -259,13 +268,13 @@ class Forest:
     def _extend_levels(self):
         """Composite the distant forest once instead of warping two full frames.
 
-        At 1600x900 the viewport radius is about 690 pixels. At the smallest
-        scale for each level it spans 690*sqrt(2)/k metres. The road map
-        already includes 128 m on each side.
+        Use the reference viewport radius to size the cached padding. At the smallest
+        scale for each level it spans CACHE_VIEW_RADIUS_PX*sqrt(2)/k metres. The road map
+        already includes ROAD_MAP_MARGIN_M on each side; wider views use the fallback.
         """
         for k, image in self.levels.items():
-            pad = min(1536-self.top, math.ceil(700*math.sqrt(2)/k) - 96)
-            region = pygame.Rect(1536+self.left-pad, 1536-self.top-pad,
+            pad = min(BACKDROP_HALF_SIZE_M-self.top, math.ceil(CACHE_VIEW_RADIUS_PX*math.sqrt(2)/k) - CACHE_ROAD_MARGIN_M)
+            region = pygame.Rect(BACKDROP_HALF_SIZE_M+self.left-pad, BACKDROP_HALF_SIZE_M-self.top-pad,
                                  self.width+2*pad, self.height+2*pad)
             # Match warpAffine's pixel-centre convention at the fade boundary.
             layer = pygame.Surface((region.w*k, region.h*k), pygame.SRCALPHA)
@@ -318,7 +327,7 @@ class Forest:
         radius = math.hypot(cam.W, cam.H)/(2*cam.scale)
         x, y = cam.cx-self.left, self.top-cam.cy
         return (0 <= x <= self.width and 0 <= y <= self.height
-                and max(abs(cam.cx), abs(cam.cy))+radius < 1535)
+                and max(abs(cam.cx), abs(cam.cy))+radius < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M)
 
     def draw(self, surface, cam):
         co, si = abs(math.cos(cam.phi)), abs(math.sin(cam.phi))
@@ -333,8 +342,9 @@ class Forest:
         margin = min(x-dx, y-dy, self.width-x-dx, self.height-y-dy)
         interior = margin+pad >= (2 if pad else FADE+2)
         if self.backdrop is not None and not interior:
-            self._project(surface, cam, dx, dy, -1536, 1536, self.backdrop, 1,
-                          abs(cam.cx)+dx < 1535 and abs(cam.cy)+dy < 1535)
+            self._project(surface, cam, dx, dy, -BACKDROP_HALF_SIZE_M, BACKDROP_HALF_SIZE_M, self.backdrop, 1,
+                          abs(cam.cx)+dx < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M
+                          and abs(cam.cy)+dy < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M)
         self._project(surface, cam, dx, dy, self.left-pad, self.top+pad, self.levels[k], k,
                       interior and self.backdrop is not None)
 
