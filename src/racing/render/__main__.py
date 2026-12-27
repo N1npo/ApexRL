@@ -19,8 +19,8 @@ from racing.physics import CarParams  # noqa: E402
 from racing.sim import make_session  # noqa: E402
 from racing.track import circle, stadium, technical  # noqa: E402
 
-from . import dpi  # noqa: E402
-from .window import set_app_icon  # noqa: E402
+from . import dpi, language  # noqa: E402
+from .window import set_app_icon, enter_fullscreen  # noqa: E402
 from .app import ManualDriving  # noqa: E402
 from .config import DriveConfig  # noqa: E402
 from .devices import InputDevices  # noqa: E402
@@ -51,19 +51,17 @@ def parse_args(argv=None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def main(argv=None) -> int:
-    args = parse_args(argv)
-    dpi.enable_dpi_awareness()                          # before the display is initialised
-    scale = dpi.ui_scale()
-    pygame.init()
+def drive(screen, args, scale, fullscreen=False):
+    inputs = None
     try:
-        set_app_icon()
-        screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
-        pygame.display.set_caption(f"ApexRL - {args.track}")
+        pygame.display.set_caption(f"ApexRL - {language.label('Manual driving')} - {language.label(args.track.upper())}")
         track = TRACKS[args.track]()
         params = CarParams()
         cfg = replace(DriveConfig(), fps=args.fps, window_size=args.size)
         inputs = InputDevices(cfg, use_pad=not args.no_pad)
+        if inputs.module is not None and hasattr(inputs.module, "get_count"):
+            for i in range(inputs.module.get_count()):
+                inputs._open(i)
         frame_cap = pygame.time.Clock()
         app = ManualDriving(
             track, params, screen, inputs,
@@ -75,11 +73,29 @@ def main(argv=None) -> int:
             track_name=args.track,
             ui_scale=scale,
         )
+        if fullscreen:
+            enter_fullscreen(app)
         if args.clock_report is None:
             app.run(args.max_frames)
         else:
             from .clock_report import measure_lap
             measure_lap(app, args.clock_report, args.max_frames)
+    finally:
+        if inputs is not None:
+            for iid in list(inputs.pads):
+                inputs._close(iid)
+
+
+def main(argv=None) -> int:
+    language.activate()
+    args = parse_args(argv)
+    dpi.enable_dpi_awareness()                          # before the display is initialised
+    scale = dpi.ui_scale()
+    pygame.init()
+    try:
+        set_app_icon()
+        screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
+        drive(screen, args, scale)
     finally:
         pygame.quit()
     return 0

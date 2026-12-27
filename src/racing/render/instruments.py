@@ -1,5 +1,7 @@
 """Dashboard content widgets. Positive steering turns counterclockwise."""
 
+from . import language
+
 import math
 from pathlib import Path
 
@@ -93,8 +95,8 @@ class Instruments:
         if text not in self._labels or self._labels[text][0] != size:
             if not pygame.font.get_init():
                 pygame.font.init()
-            font = pygame.font.Font(None, size)
-            self._labels[text] = size, font.render(text, True, _WHITE)
+            font = language.font(size)
+            self._labels[text] = size, font.render(language.label(text), True, _WHITE)
         label = self._labels[text][1]
         panel.blit(label, label.get_rect(center=(x, y)))
 

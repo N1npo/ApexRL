@@ -82,7 +82,8 @@ _AUTO = object()
 
 def _load_controller_module():
     try:
-        from pygame._sdl2 import controller
+        from importlib import import_module
+        controller = import_module("pygame._sdl2.controller")
     except ImportError as exc:
         warnings.warn(
             f"pygame._sdl2.controller is unavailable ({exc}); gamepad disabled, keyboard only",
@@ -90,6 +91,19 @@ def _load_controller_module():
         )
         return None
     return controller
+
+
+def gamepad_connected():
+    """Probe mapped controllers without opening or taking ownership of a device."""
+    module = _load_controller_module()
+    if module is None:
+        return False
+    try:
+        if not module.get_init():
+            module.init()
+        return any(module.is_controller(i) for i in range(module.get_count()))
+    except (pygame.error, AttributeError, OSError):
+        return False
 
 
 def _instance_id(ctrl) -> int:

@@ -1,5 +1,7 @@
 """Scrolling simulation-time traces for the full dashboard."""
 from __future__ import annotations
+from . import language
+
 
 import math
 from functools import lru_cache
@@ -59,13 +61,13 @@ class TelemetryPlot:
             for i in range(3)
         ]
         self._scale_column = pygame.Rect(w - round(.037 * w), gap, round(.037 * w), pitch - 2 * gap)
-        self._font = pygame.font.Font(None, round(19 * scale))
+        self._font = language.font(round(19 * scale))
         self._tick = lru_cache(maxsize=24)(
             lambda i: self._font.render(_timestamp(i), True, WHITE)
         )
         self._base = pygame.Surface(rect.size)
         self._base.fill("#090a0d")
-        title = pygame.font.Font(None, round(22 * scale))
+        title = language.font(round(22 * scale))
         title.set_italic(True)
         labels = ((("SPEED", WHITE),), (("THR", GREEN), (" / ", WHITE), ("BRK", RED)),
                   (("STEER", WHITE),))
@@ -79,7 +81,7 @@ class TelemetryPlot:
                 self._base.fill(RED, (0, band.centery, stripe, band.bottom - band.centery))
             x = round(17 * scale)
             for text, color in parts:
-                image = title.render(text, True, color)
+                image = title.render(language.label(text), True, color)
                 x = self._base.blit(image, image.get_rect(midleft=(x, row.centery))).right
             for i in range(7):
                 y = row.top + round(i * (row.h - 1) / 6)

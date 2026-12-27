@@ -27,6 +27,7 @@ class Dashboard:
 
     def __init__(self, surface: pygame.Surface, ui_scale: float, track_name: str):
         self.track_name = track_name.upper()
+        self.with_exit = False
         self.ui_scale = ui_scale
         self.telemetry = self.force = self.instruments = None
         self.readings = Readings(0, 0, 0, 0, (0,) * 4)
@@ -105,7 +106,7 @@ class Dashboard:
         from .draw import draw_dashboard_map
 
         panel = self.layout
-        self.chrome.draw(self.surface, hud, self.track_name, **viewer)
+        self.chrome.draw(self.surface, hud, self.track_name, with_exit=self.with_exit, **viewer)
         draw_dashboard_map(self.surface, panel.track, art, state)
         r = self.readings
         self.instruments.draw_tyres(self.surface, panel.tyres, r.slip, r.delta if tyre_delta is None else tyre_delta)

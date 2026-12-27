@@ -417,3 +417,15 @@ def test_lap_times_match_evaluate(ring):
     from racing.render.hud import fmt_lap
     assert fmt_lap(res.lap1) in text and fmt_lap(res.lap2) in text
     assert "1:02.000" in text                     # the reference in the HUD overlay
+
+
+def test_quit_during_restart_at_4x(ring):
+    straight = lambda obs: np.array([[0.0, 0.5]])
+    viewer, _ = make_viewer(ring, policy=straight, end_pause=1., speed=4.)
+    for _ in range(400):
+        viewer.frame()
+        if viewer.reason:
+            break
+    assert viewer.reason == "off"
+    viewer.events = lambda: [pygame.event.Event(pygame.QUIT)]
+    assert not viewer.frame()

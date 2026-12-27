@@ -11,6 +11,7 @@ level imports only the light config; everything else runs inside
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -88,7 +89,10 @@ def main(argv=None) -> int:
     from racing.train.run import train          # heavy imports only in the main process
 
     try:
-        run_dir = train(cfg, env_cfg=env_cfg, car=car, verbose=1, resume_from=args.resume)
+        options = {}
+        if folder := os.environ.pop("APEXRL_CONTROL", None):
+            options["control_dir"] = Path(folder)
+        run_dir = train(cfg, env_cfg=env_cfg, car=car, verbose=1, resume_from=args.resume, **options)
     except (NotImplementedError, RuntimeError, FileExistsError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
