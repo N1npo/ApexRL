@@ -1,0 +1,775 @@
+"""ApexRL desktop shell. The SDL display always belongs to the main thread."""
+
+import math
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+import pygame
+
+from racing import __version__, preferences
+from racing.render import dpi, language
+from racing.render.window import set_app_icon
+
+from .catalog import TRACKS, arguments, available, catalog
+from .job import TAGS, Job
+from .strings import LABELS
+from .view import (
+    BG,
+    BLUE,
+    DIM,
+    EDGE,
+    HEIGHT,
+    PANEL,
+    RED,
+    TEXT,
+    WIDTH,
+    View,
+    artwork,
+    cover,
+    face,
+)
+
+ASSETS = Path(__file__).resolve().parents[1] / "render" / "assets"
+METRICS = ("reward", "length", "off", "brake")
+
+
+CONTROLS = (
+    ("Руль", "Steer", "A D / ← →", ("Левый стик", "Left stick")),
+    ("Газ", "Throttle", "W / ↑", "RT"),
+    ("Тормоз", "Brake", "S / ↓", "LT"),
+    ("Передача D/R", "Gear D/R", "R", "Y"),
+    ("На трассу", "Recover", "Backspace", "B"),
+    ("Рестарт", "Restart", "Enter", "Back"),
+    ("Пауза", "Pause", "P / Esc", "Start"),
+    ("Камера", "Camera", "C", "LB / RB"),
+    ("Масштаб", "Zoom", "+ / −", "D-pad ↑ ↓"),
+    ("Вид колёс", "Wheel view", "V", "—"),
+    ("Ассист руля", "Steering assist", "Tab", ("Стик (наж.)", "Click LS")),
+    ("Полный экран", "Fullscreen", "F11", "—"),
+    ("Выйти", "Exit", "Ctrl+Q", "—"),
+)
+
+
+def load_demo(path, speed, track=None):
+    if not math.isfinite(speed) or speed <= 0:
+        raise ValueError("speed")
+    from racing.train import watch
+    from racing.train.policy import load_run
+
+    folder = (
+        path.parent.parent
+        if path.parent.name == "checkpoints" and not (path.parent / "config.json").is_file()
+        else path.parent
+    )
+    args = watch.parse_args([str(folder), "--checkpoint", str(path), "--speed", str(speed)])
+    run = load_run(folder, str(path), device="cpu")
+    if track and track != run.train_cfg.track:
+        from dataclasses import replace
+
+        from racing.train.config import make_track_by_name
+
+        run = run._replace(
+            track=make_track_by_name(track), train_cfg=replace(run.train_cfg, track=track), reference_lap=None
+        )
+    return watch, args, run
+
+
+class Launcher(View):
+    def __init__(self):
+        super().__init__()
+        self.settings = preferences.read()
+        self.rl = available()
+        steps = ""
+        if self.rl:
+            from racing.train.config import TrainConfig
+
+            steps = str(TrainConfig().total_steps)
+        self.form = dict(
+            self.settings, track="technical", speed="1", device="auto", steps=steps, name=self.new_name()
+        )
+        self.form.update(new_track="technical", demo_track="technical", resume_track="technical")
+        self.pad_next = 0
+        self.pad_online = False
+        self.track_source = None
+        self.page = "train"
+        self.active = True
+        self.resume = self.confirm = self.recent = self.selected = False
+        self.job = self.loading = self.popup = self.focus = self.source = None
+        self.metric = self.offset = 0
+        self.error = self.detail = ""
+        self.executor = ThreadPoolExecutor(max_workers=1)
+        self.logo = artwork(ASSETS / "apexrl.png")
+        if self.logo:
+            self.logo = pygame.transform.smoothscale(self.logo, (48, 48))
+        self.banner = cover(ASSETS / "apexrl-banner.png")
+        self.models = {}
+        self.broken = []
+        self.refresh()
+
+    @staticmethod
+    def new_name():
+        return datetime.now().strftime("run-%Y%m%d-%H%M%S")
+
+    @property
+    def root(self):
+        return Path(self.settings["runs"]).expanduser().resolve()
+
+    def tr(self, key):
+        return LABELS[key][self.form["language"] == "en"]
+
+    def refresh(self):
+        try:
+            self.metadata = {}
+            self.models, self.broken = catalog(self.root, self.metadata)
+        except (OSError, RuntimeError, ValueError):
+            self.models = {}
+            self.error = "folder_error"
+            return
+        if not self.source and self.models:
+            self.source = next(iter(self.models.values()))[0]
+        if self.source and self.source not in self.paths():
+            self.error, self.detail = "missing", str(self.source)
+            self.source = None
+
+        self.sync_track()
+
+    def sync_track(self):
+        name = self.current_run()
+        if name != self.track_source:
+            self.track_source = name
+            track = self.metadata[name][0] if name else None
+            self.form["demo_track"] = self.form["resume_track"] = track if track in TRACKS else "technical"
+
+    def paths(self):
+        return [p for files in self.models.values() for p in files]
+
+    def navigate(self, page):
+        if self.loading or self.job and not self.job.done:
+            return
+        self.form.update(self.settings)
+        self.page = page
+        self.pad_next = 0
+        self.focus = self.popup = None
+        self.error = self.detail = ""
+        if self.job:
+            self.job = None
+            self.form["name"] = self.new_name()
+        self.refresh()
+
+    def save(self):
+        data = {k: self.form[k] for k in self.settings}
+        if not data["runs"].strip() or not Path(data["runs"]).expanduser().is_absolute():
+            self.error = "folder_error"
+            return
+        root = Path(data["runs"]).expanduser().resolve()
+        if root.exists() and not root.is_dir():
+            self.error = "folder_error"
+            return
+        data["runs"] = str(root)
+        preferences.save(data)
+        if data["runs"] != self.settings["runs"]:
+            self.source = None
+        self.settings = data
+        self.navigate("train")
+
+    def change_language(self, code):
+        self.form["language"] = code
+        if self.page != "settings":
+            self.settings["language"] = code
+            preferences.save(self.settings)
+
+    def launch(self):
+        if self.job or self.loading:
+            return
+        f = self.form
+        self.error = self.detail = ""
+        if self.page == "drive":
+            self.session()
+            return
+        if not self.rl:
+            self.error = "rl"
+            return
+        if self.page == "demo" or self.resume:
+            if not self.source or not any(self.source in files for files in catalog(self.root)[0].values()):
+                self.error, self.detail = "missing", str(self.source or "")
+                return
+            if self.page == "demo":
+                self.loading = self.executor.submit(
+                    load_demo, self.source, float(f["speed"]), f["demo_track"]
+                )
+                return
+        try:
+            source = self.source if self.resume else None
+            args = arguments(self.root, f["name"], f["steps"], f["device"], source)
+            if source:
+                from racing.train.config import resume_config
+
+                self.form["origin"] = str(source.relative_to(self.root))
+                resume_config(source)
+                self.form["train_track"] = f["resume_track"]
+            else:
+                self.form["train_track"] = f["new_track"]
+            args.extend(["--track", self.form["train_track"]])
+            self.job = Job(self.root / f["name"], args)
+            self.metric = 0
+            self.recent = False
+        except ValueError as exc:
+            self.error = str(exc) if str(exc) in LABELS else "incompatible"
+
+    def session(self, demo=None):
+        from racing.render.__main__ import drive, parse_args
+
+        size = pygame.display.get_window_size()
+        language.activate()
+        pygame.key.set_repeat()
+        try:
+            args = parse_args(["--track", self.form["track"], "--size", self.form["size"]])
+            screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
+            if demo:
+                watch, options, run = demo
+                watch.watch(screen, options, run, dpi.ui_scale(), self.form["fullscreen"], True)
+            else:
+                drive(screen, args, dpi.ui_scale(), self.form["fullscreen"])
+        except (pygame.error, OSError, ValueError, RuntimeError):
+            self.error = "video"
+        finally:
+            pygame.display.set_mode(size, pygame.RESIZABLE)
+            pygame.display.set_caption("ApexRL")
+            pygame.event.clear([pygame.MOUSEBUTTONDOWN, pygame.KEYDOWN, pygame.TEXTINPUT])
+            self.buttons.clear()
+            pygame.key.set_repeat(350, 40)
+
+    def tick(self):
+        if self.job and not self.job.done:
+            self.job.poll()
+            if self.job.done:
+                self.confirm = False
+                if self.job.result:
+                    self.source = self.job.result
+                self.refresh()
+        if self.loading and self.loading.done():
+            future, self.loading = self.loading, None
+            try:
+                demo = future.result()
+            except Exception:
+                self.error, self.detail = "incompatible", str(self.source)
+            else:
+                self.session(demo)
+
+    def close(self):
+        if self.job and not self.job.done:
+            if not self.job.stopping:
+                self.confirm = True
+        else:
+            self.active = False
+
+    def stop(self):
+        self.confirm = False
+        self.job.stop()
+
+    def field(self, y, key, values=None, label=None):
+        self.text(self.tr(label or key), 68, y + 21, width=229)
+        value = self.form[key]
+        caption = str(value)
+        if values:
+            width = 444 // len(values)
+            for i, option in enumerate(values):
+                text = self.tr(option) if option in LABELS else option + ("×" if key == "speed" else "")
+                self.button(
+                    (300 + i * width, y, width - 4, 42),
+                    text,
+                    lambda v=option: self.pick(key, v),
+                    option == value,
+                )
+        else:
+            rect = pygame.Rect(300, y, 440, 42)
+            editing = self.focus == key
+            self.box(rect, "#273540" if editing and self.selected else BG, BLUE if editing else EDGE)
+            self.text(caption + ("│" if editing else ""), 316, y + 21, width=410)
+            self.buttons.append((rect, lambda: self.edit(key)))
+
+    def edit(self, key):
+        self.focus, self.selected = key, True
+
+    def choose(self, key, values):
+        self.popup, self.offset = (key, list(values)), 0
+        self.menu_y = (322 if self.page == "train" else 340) + 46 + (52 if key == "model" else 0)
+        if key in ("run", "model"):
+            selected = self.current_run() if key == "run" else self.source
+            if selected in self.popup[1]:
+                self.scroll(self.popup[1].index(selected) - 3)
+
+    def pick(self, key, value):
+        self.popup = None
+        if key == "model":
+            self.source = value
+        elif key == "log":
+            return
+        elif key == "run":
+            self.source = self.models[value][0]
+            self.sync_track()
+        else:
+            self.form[key] = value
+
+    def current_run(self):
+        return next((name for name, paths in self.models.items() if self.source in paths), None)
+
+    def selector(self, y):
+        t = self.tr
+        if not self.models:
+            self.text(t("empty"), 68, y + 26, color=DIM)
+            return
+        run = self.current_run()
+        self.text(t("run"), 68, y + 21)
+        self.selection("run", run or t("select"), y, self.models)
+        if run:
+            self.text(t("model"), 68, y + 73)
+            self.selection("model", self.source.name, y + 52, self.models[run])
+            track, stamp = self.metadata[run]
+            self.text(t("trained"), 829, 601, 16, DIM)
+            self.text(t(track) if track in TRACKS else "—", 1020, 601, 16, BLUE)
+            self.text(t("updated"), 829, 630, 16, DIM)
+            self.text(self.date_label(stamp), 1020, 630, 16)
+
+    def switch(self, y):
+        on = self.form["fullscreen"]
+        rect = pygame.Rect(300, y + 4, 64, 34)
+        self.box(rect, RED if on else "#3b3d43", TEXT if rect.collidepoint(self.mouse) else None, 17)
+        pygame.draw.circle(self.canvas, TEXT, (rect.left + (47 if on else 17), rect.centery), 12)
+        self.buttons.append((rect, lambda: self.form.update(fullscreen=not on)))
+
+    def pad_status(self):
+        from racing.render.devices import gamepad_connected
+
+        now = pygame.time.get_ticks()
+        if now >= self.pad_next:
+            self.pad_online = gamepad_connected()
+            self.pad_next = now + 500
+        color = "#79deb1" if self.pad_online else DIM
+        x, y = 68, 563
+        pygame.draw.lines(
+            self.canvas,
+            color,
+            True,
+            [
+                (x, y + 8),
+                (x + 4, y - 8),
+                (x + 9, y - 11),
+                (x + 30, y - 11),
+                (x + 35, y - 8),
+                (x + 39, y + 8),
+                (x + 35, y + 12),
+                (x + 26, y + 5),
+                (x + 13, y + 5),
+                (x + 4, y + 12),
+            ],
+            2,
+        )
+        pygame.draw.line(self.canvas, color, (x + 6, y - 2), (x + 14, y - 2), 2)
+        pygame.draw.line(self.canvas, color, (x + 10, y - 6), (x + 10, y + 2), 2)
+        for dx, dy in ((27, 0), (31, -5)):
+            pygame.draw.circle(self.canvas, color, (x + dx, y + dy), 2)
+        pygame.draw.circle(self.canvas, color, (x + 60, y), 4)
+        self.text(self.tr("connected" if self.pad_online else "disconnected"), x + 74, y, 18, color)
+
+    def controls(self):
+        en = self.form["language"] == "en"
+        self.title(823, 281, self.tr("controls"))
+        self.text(self.tr("keyboard"), 1040, 315, 15, DIM, center=True)
+        self.text(self.tr("pad"), 1171, 315, 15, DIM, center=True)
+        for i, (ru, eng, keys, pad) in enumerate(CONTROLS):
+            y = 344 + i * 28
+            if i % 2 == 0:
+                self.box((811, y - 14, 426, 28), "#1e2024", None, 3)
+            self.text(eng if en else ru, 824, y, 16, width=157)
+            self.text(keys, 1040, y, 16, TEXT, True, 116, True)
+            self.text(
+                pad[en] if isinstance(pad, tuple) else pad,
+                1171,
+                y,
+                16,
+                BLUE if pad != "—" else DIM,
+                width=124,
+                center=True,
+            )
+
+    def date_label(self, stamp):
+        return datetime.fromtimestamp(stamp).strftime(
+            "%d.%m.%Y   %H:%M" if self.form["language"] == "ru" else "%Y-%m-%d   %H:%M"
+        )
+
+    def selection(self, key, value, y, options):
+        rect = pygame.Rect(300, y, 440, 42)
+        self.box(
+            rect,
+            BG,
+            BLUE if rect.collidepoint(self.mouse) or self.popup and self.popup[0] == key else EDGE,
+            6,
+        )
+        self.text(value, 316, y + 21, 17, width=380)
+        pygame.draw.lines(self.canvas, DIM, False, [(710, y + 18), (716, y + 24), (722, y + 18)], 2)
+        self.buttons.append((rect, lambda: self.choose(key, options)))
+
+    def list_panel(self):
+        key, values = self.popup
+        log = key == "log"
+        rows = 10 if log else 7
+        top = 120 if log else self.menu_y
+        x = 105 if log else 300
+        width = 1070 if log else 760
+        count = min(len(values), rows)
+        height = 54 + count * 42 + (45 if len(values) > rows else 0)
+        top = min(top, HEIGHT - height - 15)
+        panel = pygame.Rect(x, top, width, height)
+        self.box(panel.inflate(8, 8), "#090a0d", None, 10)
+        self.box(panel, "#202227", "#535761", 8)
+        self.text(self.tr(key), x + 18, top + 24, 16, DIM, True)
+        if not log:
+            if key == "run":
+                self.text(self.tr("trained"), x + 391, top + 24, 15, DIM)
+            self.text(self.tr("updated"), x + 547, top + 24, 15, DIM)
+        self.button((panel.right - 40, top + 6, 32, 32), "×", lambda: setattr(self, "popup", None))
+        for i, value in enumerate(values[self.offset : self.offset + rows]):
+            r = pygame.Rect(x + 7, top + 46 + i * 42, width - 14, 40)
+            selected = not log and (value == self.source or self.source in self.models.get(value, ()))
+            if selected or r.collidepoint(self.mouse):
+                self.box(r, "#34373d", None, 4)
+            if selected:
+                pygame.draw.rect(self.canvas, RED, (r.left, r.top + 5, 3, 30))
+            self.text(
+                value.name if isinstance(value, Path) else value,
+                x + 18,
+                r.centery,
+                16,
+                TEXT,
+                selected,
+                width=width - 40 if log else 355,
+            )
+            if not log:
+                stamp = self.metadata[value]
+                if key == "run":
+                    track, stamp = stamp
+                    self.text(self.tr(track) if track in TRACKS else "—", x + 391, r.centery, 16, DIM)
+                self.text(self.date_label(stamp), x + 547, r.centery, 16, BLUE if selected else DIM)
+                self.buttons.append((r, lambda v=value: self.pick(key, v)))
+        if len(values) > rows:
+            self.text(
+                f"{self.offset + 1} – {self.offset + count}   /   {len(values)}",
+                x + 19,
+                panel.bottom - 24,
+                15,
+                DIM,
+            )
+            for i, delta in enumerate((-rows, rows)):
+                self.button(
+                    (panel.right - 119 + i * 56, panel.bottom - 40, 50, 31),
+                    "‹" if i == 0 else "›",
+                    lambda d=delta: self.scroll(d),
+                )
+        self.buttons.append((panel, lambda: None))
+        self.buttons.append((self.canvas.get_rect(), lambda: setattr(self, "popup", None)))
+
+    def header(self):
+        t = self.tr
+        if self.logo:
+            self.canvas.blit(self.logo, (26, 10))
+        self.text("ApexRL", 83, 34, 24, bold=True)
+        for key, x, w in (
+            ("train", 212, 148),
+            ("demo", 373, 166),
+            ("drive", 552, 218),
+            ("settings", 783, 157),
+        ):
+            self.text(t(key), x + w // 2, 34, 18, TEXT if key == self.page else DIM, True, w, True)
+            if self.page == key:
+                pygame.draw.line(self.canvas, RED, (x, 63), (x + w, 63), 4)
+            self.buttons.append((pygame.Rect(x, 0, w, 64), lambda k=key: self.navigate(k)))
+        self.text(f"v{__version__}", 1032, 34, 15, DIM, width=82)
+        for x, code in ((1124, "ru"), (1188, "en")):
+            self.button(
+                (x, 16, 58, 36),
+                code.upper(),
+                lambda c=code: self.change_language(c),
+                self.form["language"] == code,
+            )
+        self.box((30, 78, 1220, 146), "#101318")
+        if self.banner:
+            self.canvas.blit(self.banner, (389, 78))
+        self.text(t("header" if self.page == "train" else self.page), 56, 106, 15, DIM)
+        self.text(
+            self.form["name"] if self.job else t("title" if self.page == "train" else self.page),
+            56,
+            144,
+            31,
+            bold=True,
+            width=405,
+        )
+        if self.job:
+            state = self.job.state
+            step, goal = state["step"], int(self.form["steps"])
+            phase = self.job.error or (
+                "waiting" if self.job.stopping and not self.job.done else state["phase"]
+            )
+            self.text(t(phase), 56, 181, 16, "#ff9292" if self.job.error else "#79deb1", width=200)
+            self.text(f"{step:,} / {goal:,}   {min(100, step * 100 / goal):.0f}%", 260, 181, 15, width=260)
+            self.box((56, 202, 430, 5), EDGE, None)
+            self.box((56, 202, int(430 * min(1, step / goal)), 5), RED, None)
+        else:
+            subtitle = (
+                "PPO    /    ApexRL"
+                if self.page == "train"
+                else self.tr(self.form["track"])
+                if self.page == "drive"
+                else "ApexRL"
+            )
+            self.text(t("loading") if self.loading else subtitle, 56, 191, 16, DIM)
+
+    def forms(self):
+        t = self.tr
+        self.box((30, 246, 750, 476))
+        self.box((798, 246, 452, 476))
+        if self.page == "drive":
+            self.controls()
+        else:
+            self.title(829, 285, t("details"))
+            self.text(t("runs"), 829, 336, color=DIM)
+            self.text(str(self.root), 829, 367, width=395)
+            self.text(f"{t('models')}   ·   {len(self.paths())}", 829, 414, 20, bold=True)
+            self.button((829, 450, 170, 40), t("refresh"), self.refresh)
+            if self.broken:
+                self.text(t("broken"), 829, 533, color="#ff9d88", width=395)
+                self.text(", ".join(self.broken), 829, 565, width=395)
+        if self.page in ("train", "demo"):
+            self.text(t("trust"), 829, 672, 16, DIM, width=395)
+            if not self.models:
+                self.text(t("empty"), 829, 615, 16, BLUE, width=395)
+            if not self.rl:
+                self.title(65, 305, t("rl"))
+                self.text('python -m pip install -e ".[rl]"', 65, 372, 22, BLUE)
+                self.button((65, 440, 285, 46), t("drive"), lambda: self.navigate("drive"))
+                return
+        if self.page == "train":
+            for i, key in enumerate(("new", "resume")):
+                self.button(
+                    (64 + i * 260, 267, 245, 42),
+                    t(key),
+                    lambda v=i: setattr(self, "resume", bool(v)),
+                    self.resume == i,
+                )
+            if self.resume:
+                self.selector(322)
+            self.field(
+                426 if self.resume else 363,
+                "resume_track" if self.resume else "new_track",
+                TRACKS,
+                label="track",
+            )
+            y = 478 if self.resume else 427
+            self.field(y, "name")
+            self.field(y + 52, "steps", label="extra" if self.resume else "steps")
+            self.field(y + 104, "device", ("auto", "cpu", "cuda"))
+            self.button(
+                (66, 636, 300, 52),
+                t("start"),
+                self.launch if not self.resume or self.source else None,
+                primary=True,
+            )
+        elif self.page == "demo":
+            self.title(68, 291, t("demo"))
+            self.text(t("demo_keys"), 68, 568, 16, DIM, width=680)
+            self.selector(340)
+            self.field(448, "demo_track", TRACKS, label="track")
+            self.field(505, "speed", ("0.25", "0.5", "1", "2", "4", "8"))
+            self.button((66, 602, 280, 52), t("watch"), self.launch if self.source else None, primary=True)
+        else:
+            self.title(68, 291, t(self.page))
+            if self.page == "drive":
+                self.field(344, "track", TRACKS)
+                self.pad_status()
+            else:
+                self.field(344, "language", ("ru", "en"))
+                self.field(524, "runs")
+            self.field(404, "size", preferences.SIZES)
+            self.text(t("fullscreen"), 68, 485)
+            self.switch(464)
+            if self.page == "drive":
+                self.button((68, 614, 280, 52), t("go"), self.launch, primary=True)
+            else:
+                self.button((68, 614, 240, 52), t("save"), self.save, primary=True)
+                self.button((324, 614, 190, 52), t("cancel"), lambda: self.navigate("train"))
+
+    def history_lines(self):
+        return [
+            f"{self.tr(phase)}   /   {self.tr('steps')}   {step:,}"
+            for phase, step in reversed(self.job.history)
+        ]
+
+    def monitor(self):
+        job, t = self.job, self.tr
+        for i, key in enumerate(METRICS):
+            rect = pygame.Rect(30 + 308 * i, 242, 296, 88)
+            self.box(rect, "#25191c" if i == self.metric else PANEL, RED if i == self.metric else EDGE)
+            self.text(t(key), rect.x + 16, 265, 16, DIM)
+            data = job.metrics[i]
+            value = "—" if not data else (f"{data[-1][1]:.1%}" if i >= 2 else f"{data[-1][1]:.2f}")
+            self.text(value, rect.x + 16, 300, 23, bold=True, width=143)
+            self.chart(data[-70:], (rect.x + 167, 283, 108, 32))
+            self.buttons.append((rect, lambda j=i: setattr(self, "metric", j)))
+        self.box((30, 346, 861, 285))
+        self.title(55, 377, t(METRICS[self.metric]))
+        self.text(TAGS[self.metric], 55, 404, 14, DIM)
+        for i, key in enumerate(("all", "recent")):
+            self.button(
+                (526 + 174 * i, 362, 163, 36),
+                t(key),
+                lambda v=i: setattr(self, "recent", bool(v)),
+                self.recent == i,
+            )
+        data = job.metrics[self.metric]
+        if self.recent:
+            data = [(x, y) for x, y in data if x >= job.state["step"] - 160000]
+        if data:
+            self.chart(data, (121, 444, 703, 143), True)
+        else:
+            self.text(t("data"), 453, 510, 19, DIM, center=True)
+        self.box((907, 346, 343, 285))
+        self.title(928, 377, t("details"))
+        for i, (k, v) in enumerate(
+            (
+                ("algo", "PPO"),
+                ("device", job.state.get("device", self.form["device"]).upper()),
+                ("track", t(self.form.get("train_track", "technical"))),
+                ("steps", job.state["step"]),
+            )
+        ):
+            self.text(t(k), 928, 422 + 34 * i, 16, DIM)
+            self.text(v, 1070, 422 + 34 * i, 16, width=163)
+        self.text(t("source") if self.resume else t("new"), 928, 571, 16, DIM)
+        if self.resume:
+            self.text(self.form["origin"], 928, 601, 15, width=300)
+        self.box((30, 646, 1220, 136))
+        self.title(55, 675, t("log"))
+        if job.history:
+            self.button((430, 659, 160, 36), t("all"), lambda: self.choose("log", self.history_lines()))
+        for i, (phase, step) in enumerate(list(job.history)[-2:]):
+            self.text(f"{t(phase)}   /   {t('steps')}   {step:,}", 55, 707 + i * 23, 15, DIM)
+        if job.done:
+            if job.result:
+                self.text(str(job.result), 55, 757, 16, BLUE, width=865)
+            self.button((955, 668, 263, 40), t("back"), lambda: self.navigate("train"))
+            if job.result:
+                self.button((955, 722, 263, 40), t("open"), lambda: os.startfile(job.run))
+            elif job.log:
+                self.button(
+                    (955, 722, 263, 40), t("diagnostics"), lambda: self.choose("log", list(job.log)[::-1])
+                )
+        else:
+            self.button(
+                (955, 694, 263, 48),
+                t("waiting" if job.stopping else "stop"),
+                None if job.stopping else self.stop,
+                primary=True,
+            )
+
+    def draw(self):
+        self.canvas.fill(BG)
+        self.buttons.clear()
+        self.header()
+        if self.job:
+            self.monitor()
+        else:
+            self.forms()
+        if self.error:
+            self.text(self.tr(self.error) + "   " + self.detail, 42, 747, 17, "#ff9999", width=1188)
+        if self.loading:
+            self.buttons.clear()
+        if self.job and self.job.done and self.job.error:
+            self.text(self.tr(self.job.error), 55, 758, 16, "#ff9999", width=865)
+        if self.confirm or self.popup:
+            self.buttons.clear()
+            if self.confirm or self.popup[0] == "log":
+                shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                shade.fill((0, 0, 0, 164))
+                self.canvas.blit(shade, (0, 0))
+            if self.confirm:
+                self.box((320, 292, 640, 210))
+                self.title(355, 345, self.tr("confirm"))
+                self.button((355, 408, 300, 52), self.tr("stop"), self.stop, primary=True)
+                self.button((685, 408, 240, 52), self.tr("cancel"), lambda: setattr(self, "confirm", False))
+            else:
+                self.list_panel()
+
+    def scroll(self, delta):
+        if self.popup:
+            rows = 10 if self.popup[0] == "log" else 7
+            self.offset = min(max(0, len(self.popup[1]) - rows), max(0, self.offset + delta))
+
+    def event(self, event):
+        if event.type == pygame.QUIT:
+            self.close()
+        elif event.type == pygame.MOUSEWHEEL:
+            self.scroll(-event.y)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.focus = None
+            self.error = self.detail = ""
+            for rect, action in self.buttons:
+                if rect.collidepoint(self.mouse):
+                    action()
+                    self.buttons.clear()
+                    break
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                self.popup = self.focus = None
+                self.confirm = False
+            elif self.focus and event.key == pygame.K_a and event.mod & pygame.KMOD_CTRL:
+                self.selected = True
+            elif self.focus and event.key == pygame.K_BACKSPACE:
+                self.form[self.focus] = "" if self.selected else self.form[self.focus][:-1]
+                self.selected = False
+            elif event.key == pygame.K_RETURN:
+                self.focus = None
+        elif event.type == pygame.TEXTINPUT and self.focus:
+            value = "" if self.selected else self.form[self.focus]
+            self.form[self.focus] = (value + event.text)[:512]
+            self.selected = False
+
+    def loop(self):
+        clock = pygame.time.Clock()
+        pygame.key.set_repeat(350, 40)
+        try:
+            while self.active:
+                self.tick()
+                screen = pygame.display.get_surface()
+                w, h = screen.get_size()
+                for event in pygame.event.get():
+                    if hasattr(event, "pos"):
+                        self.mouse = (event.pos[0] * WIDTH // max(1, w), event.pos[1] * HEIGHT // max(1, h))
+                    try:
+                        self.event(event)
+                    except (OSError, ValueError, RuntimeError):
+                        self.error = "folder_error"
+                self.draw()
+                pygame.transform.smoothscale(self.canvas, screen.get_size(), screen)
+                pygame.display.flip()
+                clock.tick(30)
+        finally:
+            self.executor.shutdown(wait=False, cancel_futures=True)
+
+
+def main():
+    dpi.enable_dpi_awareness()
+    pygame.display.init()
+    pygame.font.init()
+    try:
+        set_app_icon()
+        w, h = pygame.display.get_desktop_sizes()[0]
+        scale = min(1.0, w * 0.95 / WIDTH, h * 0.88 / HEIGHT)
+        pygame.display.set_mode((int(WIDTH * scale), int(HEIGHT * scale)), pygame.RESIZABLE)
+        pygame.display.set_caption("ApexRL")
+        Launcher().loop()
+    finally:
+        face.cache_clear()
+        pygame.quit()

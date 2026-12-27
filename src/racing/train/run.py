@@ -31,9 +31,11 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList
 from stable_baselines3.common.logger import configure
 from stable_baselines3.common.vec_env import VecMonitor
 
+from racing import __version__
 from racing.env import EnvConfig
 from racing.physics import CarParams
 
+from .control import Control, StopRequested, publish
 from .callbacks import LapEvalCallback, MetricsCallback, PeriodicCheckpoint
 from .config import TrainConfig, make_track_by_name, resolve_device, resume_config, to_json
 from .reference import reference_lap_time
@@ -53,6 +55,7 @@ def run_name(cfg: TrainConfig) -> str:
 
 def versions() -> dict[str, str]:
     return {
+        "apexrl": __version__,
         "python": platform.python_version(),
         "torch": torch.__version__,
         "sb3": stable_baselines3.__version__,
@@ -81,7 +84,7 @@ def make_model(cfg: TrainConfig, env, device: str) -> PPO:
 
 def _check_resume(checkpoint: Path, cfg: TrainConfig, env_cfg: EnvConfig, car: CarParams) -> None:
     old_cfg, old_env, old_car = resume_config(checkpoint)
-    mutable = {"name", "runs_dir", "total_steps", "checkpoint_every", "eval_every", "device", "torch_threads", "mirror"}
+    mutable = {"track", "name", "runs_dir", "total_steps", "checkpoint_every", "eval_every", "device", "torch_threads", "mirror"}
     for section, old, new in (("train", old_cfg, cfg), ("env", old_env, env_cfg), ("car", old_car, car)):
         for field in fields(old):
             if section == "train" and field.name in mutable:
@@ -98,6 +101,7 @@ def train(
     verbose: int = 0,
     *,
     resume_from: Path | None = None,
+    control_dir: Path | None = None,
 ) -> Path:
     """Train PPO by ``cfg``; returns the run folder.
 
@@ -123,6 +127,7 @@ def train(
     run_dir = Path(cfg.runs_dir) / run_name(cfg)
     if run_dir.exists():
         raise FileExistsError(run_dir)
+    control = Control(control_dir, run_dir, cfg.total_steps, device) if control_dir else None
     torch.set_num_threads(default_threads(cfg))
 
     env = CoreVecEnv.from_config(cfg, env_cfg, car)
@@ -153,17 +158,33 @@ def train(
         model.set_logger(configure(str(run_dir / "tb"), formats))
         eval_cb = LapEvalCallback(run_dir, cfg.eval_every, track, car, env_cfg, t_ref)
         eval_cb.verbose = verbose
+        if control:
+            callbacks = [control, *callbacks]
         cb = CallbackList([
             MetricsCallback(), PeriodicCheckpoint(ckpt_dir, cfg.checkpoint_every), eval_cb, *callbacks,
         ])
         try:
             model.learn(total_timesteps=cfg.total_steps, callback=cb, reset_num_timesteps=True)
+        except StopRequested:
+            if not control:
+                raise
+            outcome = "stopped"
+            checkpoint = ckpt_dir / "interrupted.zip"
         except KeyboardInterrupt:
-            model.save(ckpt_dir / "interrupted.zip")
+            publish(model, ckpt_dir / "interrupted.zip")
             raise
-        if eval_cb.last_eval_step != model.num_timesteps:      # final evaluation
-            eval_cb.evaluate_now()
-        model.save(ckpt_dir / "final.zip")
+        else:
+            outcome = "finished"
+            checkpoint = ckpt_dir / "final.zip"
+            if control:
+                control.send("evaluating", step=model.num_timesteps)
+            if eval_cb.last_eval_step != model.num_timesteps:
+                eval_cb.evaluate_now()
+        if control:
+            control.send("saving", step=model.num_timesteps)
+        publish(model, checkpoint)
     finally:
         env.close()
+    if control:
+        control.send(outcome, path=str(checkpoint.resolve()))
     return run_dir

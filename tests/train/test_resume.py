@@ -65,3 +65,14 @@ def test_old_action_space(smoke_run, tmp_path):
     with pytest.raises(ValueError, match="checkpoint"):
         train(smoke_config(tmp_path), ENV_CFG, resume_from=old / "best.zip")
     assert not (tmp_path / "smoke").exists()
+
+
+def test_controlled_budget(smoke_run, tmp_path):
+    cfg = smoke_config(tmp_path, name="next", total_steps=513)
+    checkpoint = smoke_run / "checkpoints/final.zip"
+    before = checkpoint.read_bytes()
+    train(cfg, ENV_CFG, callbacks=[_CheckStart(PPO.load(checkpoint, device="cpu"))],
+          resume_from=checkpoint, control_dir=tmp_path)
+    state = json.loads((tmp_path / "state.json").read_text())
+    assert state["budget"] == 513 and state["step"] == 1024
+    assert state["phase"] == "finished" and checkpoint.read_bytes() == before

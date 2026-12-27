@@ -1,5 +1,7 @@
 """Native-pixel dashboard geometry and shared racing HUD."""
 from __future__ import annotations
+from . import language
+
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -71,6 +73,12 @@ def _slash(surface, x, y, height, width, color):
     surface.blit(_slash_image(height, width, color), (x, y))
 
 
+def exit_rect(size):
+    w, h = size
+    row = round(h * .043) if w >= 1000 and h >= 600 else 30
+    return pygame.Rect(w - min(148, max(68, w // 10)) - 6, 3, min(148, max(68, w // 10)), row - 6)
+
+
 class DashboardChrome:
     """Create once per window. Draw after the world and before the instruments."""
 
@@ -97,7 +105,7 @@ class DashboardChrome:
         def label(text, size, color):
             return font(size).render(text, True, color)
 
-        self._body = pygame.font.Font(None, round(20 * self.scale))
+        self._body = language.font(round(20 * self.scale))
         # Reserve each field once so changing digit widths never move its neighbours.
         self._status_widths = [self._body.size(s)[0] for s in
                                ("LAST 00:00.000 INVALID", "ASSIST OFF", "FPS 0000", "RT x00.00")]
@@ -122,6 +130,7 @@ class DashboardChrome:
     def _put(self, surface, text, size, x, y, width, color=WHITE, *, left=False):
         size = round(size)
         font = self._font(size)
+        text = language.label(text)
         measured = font.size(text)[0]
         if measured > width * 1.4:
             n = max(1, int(len(text) * width / measured / 2) - 1)
@@ -132,11 +141,13 @@ class DashboardChrome:
         image = self._label(text, size, color)
         surface.blit(image, image.get_rect(midleft=(x, y) if left else (x - image.get_width() // 2, y)))
 
-    def _header(self, surface, hud, track_name):
+    def _header(self, surface, hud, track_name, with_exit=False):
         w, h = self.width, self.layout.world.top
         surface.fill(INK, (0, 0, w, h))
         surface.fill(LINE, (0, h - 1, w, 1))
         _slash(surface, w // 75, h // 5, h // 2, max(2, h // 10), RED)
+        if with_exit:
+            w = exit_rect(surface.get_size()).left - 4
         delta = hud.delta_value or 0
         color = GREEN if delta < 0 else RED if delta > 0 else WHITE
         size = min(h * .55, 22 * self.scale)
@@ -177,7 +188,7 @@ class DashboardChrome:
         for i, (text, slot) in enumerate(zip((last, hud.assist, hud.fps, hud.rt), self._status_widths)):
             if i:
                 surface.blit(sep, sep.get_rect(center=(x - gap // 2, box.centery)))
-            label = self.cache.get(text, size, WHITE)
+            label = self.cache.get(language.label(text), size, WHITE)
             if label.get_width() > slot:
                 label = pygame.transform.smoothscale(label, (slot, label.get_height()))
             surface.blit(label, label.get_rect(midleft=(x, box.centery)))
@@ -215,14 +226,14 @@ class DashboardChrome:
         return y
 
     def draw(self, surface: pygame.Surface, hud: HudModel, track_name: str, *,
-             run_name="", checkpoint="", reference="", laps="", message="") -> None:
+             run_name="", checkpoint="", reference="", laps="", message="", with_exit=False) -> None:
         world = self.layout.world
         surface.blit(self.column, world.topright)
-        self._header(surface, hud, track_name)
+        self._header(surface, hud, track_name, with_exit)
         self._speed(surface, hud)
         self._status(surface, hud)
         y = world.top
-        labels = [text for text in (run_name, checkpoint, reference) if text]
+        labels = [text for text in (run_name, checkpoint, language.label(reference)) if text]
         summary = "    /    ".join(labels)
         if self._body.size(summary)[0] <= world.w - round(20 * self.scale):
             labels = [summary]
@@ -232,6 +243,6 @@ class DashboardChrome:
         if laps:
             y = self._rows(surface, laps, y, world.w)
         if hud.flags:
-            y = self._rows(surface, "   /   ".join(hud.flags), y, world.w, RED)
+            y = self._rows(surface, language.label("   /   ".join(hud.flags)), y, world.w, RED)
         if message:
             self._rows(surface, message, y, world.w)

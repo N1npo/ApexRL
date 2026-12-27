@@ -80,3 +80,16 @@ def test_worker_error_reaches_main_process():
     assert "actions must have shape" in str(exc.value)
     assert _wait_dead(procs) == []
     env.close()
+
+
+def test_managed_workers(tmp_path):
+    import multiprocessing
+    from stable_baselines3 import PPO
+    from tests.train.smoke import ENV_CFG, smoke_config
+    from racing.train.run import train
+    before = set(multiprocessing.active_children())
+    (tmp_path / "stop").touch()
+    cfg = smoke_config(tmp_path,mode="workers",n_procs=2)
+    run = train(cfg, ENV_CFG, control_dir=tmp_path)
+    assert not set(multiprocessing.active_children()) - before
+    assert PPO.load(run / "checkpoints/interrupted.zip").num_timesteps == 0

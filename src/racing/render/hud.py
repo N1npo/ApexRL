@@ -5,6 +5,8 @@ part (:class:`TextCache`, :func:`draw_hud`).
 """
 
 from __future__ import annotations
+from . import language
+
 
 import math
 from collections import OrderedDict
@@ -128,7 +130,7 @@ class TextCache:
         if font is None:
             if not pygame.font.get_init():
                 pygame.font.init()
-            font = self._fonts[size] = pygame.font.Font(None, size)
+            font = self._fonts[size] = language.font(size)
         surf = font.render(text, True, color)
         self.renders += 1
         self._items[key] = surf
@@ -160,7 +162,7 @@ def draw_hud(surface, model: HudModel, ui_scale: float, cfg: RenderConfig | None
     W, H = surface.get_size()
 
     def text(s: str, x: int, y: int, size: int = small, color=c.hud_text) -> int:
-        img = cache.get(s, size, color)
+        img = cache.get(language.label(s), size, color)
         surface.blit(img, (x, y))
         return y + img.get_height()
 
@@ -186,8 +188,8 @@ def draw_hud(surface, model: HudModel, ui_scale: float, cfg: RenderConfig | None
         text(f"DELTA {model.delta}", x, y, color=c.hud_good if model.delta_value <= 0 else c.hud_warn)
     # flags
     if model.flags:
-        img = cache.get("  ".join(model.flags), big, c.hud_warn)
+        img = cache.get(language.label("  ".join(model.flags)), big, c.hud_warn)
         surface.blit(img, ((W - img.get_width()) // 2, pad))
     # status line
-    status = cache.get(f"{model.assist}   {model.fps}   {model.rt}", small, c.hud_text)
+    status = cache.get(f"{language.label(model.assist)}   {model.fps}   {model.rt}", small, c.hud_text)
     surface.blit(status, (pad, H - pad - status.get_height()))

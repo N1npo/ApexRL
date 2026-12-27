@@ -1,5 +1,7 @@
 """Dashboard content widgets. Positive steering turns counterclockwise."""
 
+from . import language
+
 import math
 from pathlib import Path
 
@@ -61,7 +63,8 @@ def _brand_wheel(wheel):
     d = wheel.get_width()
     logo = pygame.transform.smoothscale(logo.subsurface(logo.get_bounding_rect()),
                                        (round(.29 * d), round(.051 * d)))
-    wheel.blit(logo, logo.get_rect(center=wheel.get_rect().center))
+    # The GT3 Open carbon insert sits just below the steering axis.
+    wheel.blit(logo, logo.get_rect(center=(d // 2, round(.524 * d))))
 
 
 class Instruments:
@@ -92,8 +95,8 @@ class Instruments:
         if text not in self._labels or self._labels[text][0] != size:
             if not pygame.font.get_init():
                 pygame.font.init()
-            font = pygame.font.Font(None, size)
-            self._labels[text] = size, font.render(text, True, _WHITE)
+            font = language.font(size)
+            self._labels[text] = size, font.render(language.label(text), True, _WHITE)
         label = self._labels[text][1]
         panel.blit(label, label.get_rect(center=(x, y)))
 
@@ -124,7 +127,7 @@ class Instruments:
         """Draw rate-limited steering and applied pedal fractions."""
         panel = surface.subsurface(rect)
         w, h = rect.size
-        # The squared lower rim sweeps a diameter 1.08 times the artwork width.
+        # Leave room for the lower corners of the yoke as it rotates.
         d = min(round(.9 * h), round(.64 * w))
         if d < 10:
             return

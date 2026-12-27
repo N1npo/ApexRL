@@ -15,13 +15,18 @@ def test_sprite_artwork():
             image = pygame.image.load(stream, name + ".png")
         assert image.get_flags() & pygame.SRCALPHA
         assert image.get_at((0, 0)).a == 0
-        assert image.get_bounding_rect().height > image.get_height() * .85
+        if name != "wheel":
+            assert image.get_bounding_rect().height > image.get_height() * .85
         sprites[name] = image
 
     wheel = sprites["wheel"]
     d = wheel.get_width()
     assert d == wheel.get_height()
-    r, g, b, a = wheel.get_at((d // 2, d // 12))
+    bounds = wheel.get_bounding_rect(min_alpha=128)
+    assert bounds.width > .95 * d
+    assert .65 * d < bounds.height < .75 * d
+    assert wheel.get_at((d // 2, d // 4)).a == 0  # open top
+    r, g, b, a = wheel.get_at((d // 2, round(.43 * d)))
     assert r > 180 and g > 140 and b < 90 and a > 200
 
     tyre = sprites["tyre"]

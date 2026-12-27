@@ -42,7 +42,8 @@ from racing.physics import state as st  # noqa: E402
 from racing.render.camera import follow, toggle_mode, zoom  # noqa: E402
 from racing.render.clock import RtMeter  # noqa: E402
 from racing.render.config import DriveConfig, RenderConfig  # noqa: E402
-from racing.render.window import Window, set_app_icon  # noqa: E402
+from racing.render import language
+from racing.render.window import Window, set_app_icon, enter_fullscreen  # noqa: E402
 from racing.render.dashboard import Dashboard  # noqa: E402
 from racing.render.devices import KEY_ACTIONS, Action  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
@@ -213,16 +214,21 @@ class AgentViewer:
         """Lines of the overlay: run and checkpoint, reference, laps of this drive, end reason."""
         lines = [f"{self.run_name}  {self.checkpoint}".strip()]
         if self.reference is not None:
-            lines.append(f"REF {fmt_lap(self.reference)}")
+            lines.append(language.label(f"REF {fmt_lap(self.reference)}"))
         if self.laps:
             lines.append(self._lap_summary())
         if self.reason is not None:
+            if language.russian:
+                reason = language.label(_END_TEXT[self.reason])
+                lines.append(f"{reason} — рестарт через {max(self.end_left, 0.0):.1f} с")
+                return lines
             lines.append(f"{_END_TEXT.get(self.reason, self.reason.upper())} ({self.reason}) - restart in {max(self.end_left, 0.0):.1f} s")
         return lines
 
     def _lap_summary(self) -> str:
         first = max(1, len(self.laps) - 3)
-        return "  ".join(f"L{i} {fmt_lap(t)}{'' if valid else '*'}"
+        prefix = "К" if language.russian else "L"
+        return "  ".join(f"{prefix}{i} {fmt_lap(t)}{'' if valid else '*'}"
                          for i, (t, valid) in enumerate(self.laps[-4:], first))
 
     def _draw_overlay(self) -> None:
@@ -362,29 +368,13 @@ def parse_args(argv=None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def main(argv=None) -> int:
-    args = parse_args(argv)
-    if not (math.isfinite(args.speed) and args.speed > 0.0):
-        print(f"error: --speed must be > 0, got {args.speed}", file=sys.stderr)
-        return 2
-    from racing.render import dpi
-
-    from .policy import as_policy, load_run
+def watch(screen, args, run, scale, fullscreen=False, with_exit=False):
+    from .policy import as_policy
     from .reference import reference_lap_time
 
-    try:
-        run = load_run(args.run, args.checkpoint, device=args.device)
-    except (FileNotFoundError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
     t_ref = run.reference_lap if run.reference_lap is not None else reference_lap_time(run.track, run.params, run.env_cfg)
-    dpi.enable_dpi_awareness()                          # before the display is initialised
-    scale = dpi.ui_scale()
-    pygame.init()
     try:
-        set_app_icon()
-        screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
-        pygame.display.set_caption(f"ApexRL - {run.name} - {run.checkpoint.name}")
+        pygame.display.set_caption(f"ApexRL - {language.label('Agent demo')} - {run.name} - {run.checkpoint.name}")
         present, limit = _presentation(args.fps)
         viewer = AgentViewer(
             run.track, run.params, run.env_cfg, as_policy(run.model), screen,
@@ -394,9 +384,60 @@ def main(argv=None) -> int:
             run_name=run.name, track_name=run.train_cfg.track, checkpoint=run.checkpoint.name,
             reference=t_ref, fps=args.fps,
         )
+        if with_exit:
+            from racing.render.dashboard_layout import exit_rect
+
+            viewer.dashboard.with_exit = True
+            original = viewer.present
+            text = language.font(22).render(language.label("Exit"), True, "white")
+
+            def button():
+                return exit_rect(viewer.surface.get_size())
+
+            def present_exit():
+                rect = button()
+                pygame.draw.rect(viewer.surface, "#ba2532", rect, border_radius=4)
+                viewer.surface.blit(text, text.get_rect(center=rect.center))
+                original()
+
+            def events():
+                for event in pygame.event.get():
+                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and button().collidepoint(event.pos):
+                        yield pygame.event.Event(pygame.QUIT)
+                    else:
+                        yield event
+
+            viewer.events = events
+            viewer.present = present_exit
+        if fullscreen:
+            enter_fullscreen(viewer)
         viewer.run(args.max_frames)
     except _WindowClosed:
         return 0
+
+
+def main(argv=None) -> int:
+    language.activate()
+    args = parse_args(argv)
+    if not (math.isfinite(args.speed) and args.speed > 0.0):
+        print(f"error: --speed must be > 0, got {args.speed}", file=sys.stderr)
+        return 2
+    from racing.render import dpi
+
+    from .policy import load_run
+
+    try:
+        run = load_run(args.run, args.checkpoint, device=args.device)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    dpi.enable_dpi_awareness()                          # before the display is initialised
+    scale = dpi.ui_scale()
+    pygame.init()
+    try:
+        set_app_icon()
+        screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
+        watch(screen, args, run, scale)
     finally:
         pygame.quit()
     return 0

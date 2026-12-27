@@ -1,0 +1,14 @@
+{
+  "finished": true,
+  "frames": 5263,
+  "paused_frames": 0,
+  "steps": 87077,
+  "wall_s": 87.07706539999077,
+  "simulation_s": 87.077,
+  "drift_ms": 0.0653999907740399,
+  "peak_frame_ms": 22.64399999694433,
+  "dropped_ms": 0.0,
+  "capped_frames": 0,
+  "track_m": 2165.9139019418,
+  "progress_m": 2166.329496334458
+}
