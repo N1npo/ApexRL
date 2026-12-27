@@ -61,7 +61,8 @@ def _brand_wheel(wheel):
     d = wheel.get_width()
     logo = pygame.transform.smoothscale(logo.subsurface(logo.get_bounding_rect()),
                                        (round(.29 * d), round(.051 * d)))
-    wheel.blit(logo, logo.get_rect(center=wheel.get_rect().center))
+    # The GT3 Open carbon insert sits just below the steering axis.
+    wheel.blit(logo, logo.get_rect(center=(d // 2, round(.524 * d))))
 
 
 class Instruments:
@@ -124,7 +125,7 @@ class Instruments:
         """Draw rate-limited steering and applied pedal fractions."""
         panel = surface.subsurface(rect)
         w, h = rect.size
-        # The squared lower rim sweeps a diameter 1.08 times the artwork width.
+        # Leave room for the lower corners of the yoke as it rotates.
         d = min(round(.9 * h), round(.64 * w))
         if d < 10:
             return
