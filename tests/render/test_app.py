@@ -1,5 +1,6 @@
 """Manual-driving loop with injected clock, input and in-memory surface (spec manual-driving, design D10)."""
 
+import json
 from dataclasses import replace
 
 import numpy as np
@@ -9,6 +10,7 @@ import pytest
 from racing.physics import CarParams
 from racing.physics import state as st
 from racing.render.app import ManualDriving
+from racing.render.clock_report import measure_lap
 from racing.render.config import DriveConfig
 from racing.render.controls import delta_cap
 from racing.render.devices import Action, Command
@@ -56,6 +58,30 @@ class Script:
 def _app(track, inputs, session=None):
     surf = pygame.Surface((320, 240))
     return ManualDriving(track, P, surf, inputs, session=session, wall_clock=FakeClock(), drive_cfg=DCFG)
+
+
+def test_live_report_stops_at_finish(track, tmp_path):
+    session = make_session(track, P, track.L - .5, 0., 0., 20.)
+    times = session.lap_T.copy()
+    times[0, 0] = 0.
+    app = _app(track, Script(), replace(session, timed=np.array([True]), lap_T=times))
+    path = tmp_path / "lap.json"
+    measure_lap(app, path, 10)
+    report = json.loads(path.read_text())
+    assert report["finished"] and report["frames"] == 2
+    assert report["steps"] == 33 and report["capped_frames"] == 0
+    assert report["drift_ms"] == pytest.approx(1/3)
+
+
+def test_live_report_distinguishes_hitch_from_unfinished_lap(track, tmp_path):
+    app = _app(track, Script(), make_session(track, P, 0., 0., 0., 20.))
+    app.wall_clock = lambda: .1
+    path = tmp_path / "lap.json"
+    measure_lap(app, path, 1)
+    report = json.loads(path.read_text())
+    assert not report["finished"] and report["capped_frames"] == 1
+    assert report["drift_ms"] == pytest.approx(50)
+    assert report["dropped_ms"] == pytest.approx(49)
 
 
 def test_expand_compact_while_paused_and_rebind_same_size(track, monkeypatch):

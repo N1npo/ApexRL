@@ -7,6 +7,7 @@ import argparse
 import os
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
@@ -46,6 +47,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--fps", type=int, default=d.fps, help="frame cap")
     ap.add_argument("--max-frames", type=int, default=None, help="quit with code 0 after N frames")
     ap.add_argument("--no-pad", action="store_true", help="ignore gamepads (keyboard only)")
+    ap.add_argument("--clock-report", type=Path, help="save live clock statistics and exit after a lap")
     return ap.parse_args(argv)
 
 
@@ -73,7 +75,11 @@ def main(argv=None) -> int:
             track_name=args.track,
             ui_scale=scale,
         )
-        app.run(args.max_frames)
+        if args.clock_report is None:
+            app.run(args.max_frames)
+        else:
+            from .clock_report import measure_lap
+            measure_lap(app, args.clock_report, args.max_frames)
     finally:
         pygame.quit()
     return 0
