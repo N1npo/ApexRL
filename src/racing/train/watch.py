@@ -116,6 +116,7 @@ class AgentViewer:
         self.hud: HudModel | None = None
         self.dashboard = Dashboard(surface, ui_scale, track_name)
         self.window = Window()
+        self.audio = None
         self.core.reset(seed=0)           # as racing.env.evaluate
         self._start()
         car = self.core.session.state[CAR]
@@ -134,6 +135,8 @@ class AgentViewer:
         mask = np.ones(1, dtype=bool)
         self.obs = self.core.reset_cars(mask, 0.0, 0.0, 0.0, 0.0)
         self.dashboard.reset(self.core.session, self.params, CAR)
+        if self.audio is not None:
+            self.audio.reset()
         self.prev = self.core.session.state.copy()
         self._inputs = np.array([self.core.u[CAR], *self.core.pedals[CAR]])
         self._prev_inputs = self._inputs
@@ -306,6 +309,10 @@ class AgentViewer:
                 laps=self._lap_summary() if self.laps else "",
                 message=self.overlay_lines()[-1] if self.reason is not None else "",
             )
+        if self.audio is not None:
+            self.audio.update(self.surface, self.paused or self.reason is not None,
+                              self.core.session.state[CAR], *self.core.pedals[CAR],
+                              (self.ticks - ticks0) * self.T)
         if self.present is not None:
             self.present()
         if self.limit is not None:
@@ -369,11 +376,12 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 
 def watch(screen, args, run, scale, fullscreen=False, with_exit=False):
+    from racing.render.audio import engine_output
     from .policy import as_policy
     from .reference import reference_lap_time
 
     t_ref = run.reference_lap if run.reference_lap is not None else reference_lap_time(run.track, run.params, run.env_cfg)
-    try:
+    with engine_output(run.params) as output:
         pygame.display.set_caption(f"ApexRL - {language.label('Agent demo')} - {run.name} - {run.checkpoint.name}")
         present, limit = _presentation(args.fps)
         viewer = AgentViewer(
@@ -411,9 +419,11 @@ def watch(screen, args, run, scale, fullscreen=False, with_exit=False):
             viewer.present = present_exit
         if fullscreen:
             enter_fullscreen(viewer)
-        viewer.run(args.max_frames)
-    except _WindowClosed:
-        return 0
+        viewer.audio = output
+        try:
+            viewer.run(args.max_frames)
+        except _WindowClosed:
+            return 0
 
 
 def main(argv=None) -> int:
@@ -433,7 +443,8 @@ def main(argv=None) -> int:
         return 2
     dpi.enable_dpi_awareness()                          # before the display is initialised
     scale = dpi.ui_scale()
-    pygame.init()
+    pygame.display.init()
+    pygame.font.init()
     try:
         set_app_icon()
         screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)

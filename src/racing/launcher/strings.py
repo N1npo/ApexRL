@@ -1,6 +1,9 @@
 """Paired labels keep translations and format fields together."""
 
 LABELS = {
+    "engine_enabled": ("Звук двигателя", "Engine sound"),
+    "engine_volume": ("Громкость", "Volume"),
+    "no_audio": ("Звуковой модуль недоступен", "Audio module unavailable"),
     "train": ("Обучение", "Training"),
     "demo": ("Демо агента", "Agent demo"),
     "drive": ("Ручное управление", "Manual driving"),

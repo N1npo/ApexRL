@@ -24,6 +24,11 @@ def read():
     if data.get("size") not in SIZES:
         data["size"] = "1600x900"
     data["fullscreen"] = data.get("fullscreen") is True
+    if type(data.get("engine_enabled")) is not bool:
+        data["engine_enabled"] = True
+    volume = data.get("engine_volume")
+    if type(volume) is not int or not 0 <= volume <= 100:
+        data["engine_volume"] = 50
     if not isinstance(data.get("runs"), str):
         root = Path(__file__).resolve().parents[2]
         data["runs"] = str((root if (root / "pyproject.toml").is_file() else Path.cwd()) / "runs")

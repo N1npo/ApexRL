@@ -334,12 +334,12 @@ class Launcher(View):
             self.text(t("updated"), 829, 630, 16, DIM)
             self.text(self.date_label(stamp), 1020, 630, 16)
 
-    def switch(self, y):
-        on = self.form["fullscreen"]
-        rect = pygame.Rect(300, y + 4, 64, 34)
+    def switch(self, y, key="fullscreen", x=300):
+        on = self.form[key]
+        rect = pygame.Rect(x, y + 4, 64, 34)
         self.box(rect, RED if on else "#3b3d43", TEXT if rect.collidepoint(self.mouse) else None, 17)
         pygame.draw.circle(self.canvas, TEXT, (rect.left + (47 if on else 17), rect.centery), 12)
-        self.buttons.append((rect, lambda: self.form.update(fullscreen=not on)))
+        self.buttons.append((rect, lambda: self.pick(key, not on)))
 
     def pad_status(self):
         from racing.render.devices import gamepad_connected
@@ -592,6 +592,17 @@ class Launcher(View):
             else:
                 self.field(344, "language", ("ru", "en"))
                 self.field(524, "runs")
+                if not getattr(pygame, "mixer", None):
+                    self.text(t("no_audio"), 829, 626, color=DIM, width=395)
+                else:
+                    self.text(t("engine_enabled"), 829, 612)
+                    self.switch(591, "engine_enabled", 1150)
+                    self.text(t("engine_volume"), 829, 672)
+                    volume = self.form["engine_volume"]
+                    self.text(f"{volume}%", 1098, 672)
+                    for x, step, sign in ((1035, -5, "−"), (1164, 5, "+")):
+                        self.button((x, 651, 50, 42), sign,
+                                    lambda s=step: self.pick("engine_volume", max(0, min(100, volume+s))))
             self.field(404, "size", preferences.SIZES)
             self.text(t("fullscreen"), 68, 485)
             self.switch(464)

@@ -1,0 +1,16 @@
+Porsche 911 GT3 RS — engine samples
+Source recording by Supercars67, May 3, 2018
+2019 NEW Porsche 911 GT3 RS in Lizard Green - HARD Driving SOUND
+https://www.youtube.com/watch?v=1t2wz1iLHJ4
+https://commons.wikimedia.org/wiki/File:Porsche_911_GT3_RS_-_engine_and_exhaust_sound_(YouTube_1t2wz1iLHJ4).opus
+Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+
+ApexRL edits: excerpts converted to mono, pitch corrected, filtered,
+levelled and crossfaded into loops. The shift cut and exhaust pop are
+edited transients from this recording. Low RPM is transposed.
+The original author does not endorse this adaptation.
+
+Rebuild using the original Wikimedia Commons Opus file as Porsche-RS.opus:
+ffmpeg -i Porsche-RS.opus -ar 48000 -ac 2 rs.wav
+python scripts/prepare_gt3_audio.py rs.wav
