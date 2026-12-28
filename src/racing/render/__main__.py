@@ -62,24 +62,28 @@ def drive(screen, args, scale, fullscreen=False):
         if inputs.module is not None and hasattr(inputs.module, "get_count"):
             for i in range(inputs.module.get_count()):
                 inputs._open(i)
-        frame_cap = pygame.time.Clock()
-        app = ManualDriving(
-            track, params, screen, inputs,
-            session=make_session(track, params, 0.0, 0.0, 0.0, 0.0),   # standing on the start line
-            forest_preview=use_forest(args.track, args.forest_preview),
-            present=pygame.display.flip,
-            limit=lambda: frame_cap.tick(cfg.fps),
-            drive_cfg=cfg,
-            track_name=args.track,
-            ui_scale=scale,
-        )
-        if fullscreen:
-            enter_fullscreen(app)
-        if args.clock_report is None:
-            app.run(args.max_frames)
-        else:
-            from .clock_report import measure_lap
-            measure_lap(app, args.clock_report, args.max_frames)
+        from .audio import engine_output
+
+        with engine_output(params) as output:
+            frame_cap = pygame.time.Clock()
+            app = ManualDriving(
+                track, params, screen, inputs,
+                session=make_session(track, params, 0.0, 0.0, 0.0, 0.0),   # standing on the start line
+                forest_preview=use_forest(args.track, args.forest_preview),
+                present=pygame.display.flip,
+                limit=lambda: frame_cap.tick(cfg.fps),
+                drive_cfg=cfg,
+                track_name=args.track,
+                ui_scale=scale,
+            )
+            if fullscreen:
+                enter_fullscreen(app)
+            app.audio = output
+            if args.clock_report is None:
+                app.run(args.max_frames)
+            else:
+                from .clock_report import measure_lap
+                measure_lap(app, args.clock_report, args.max_frames)
     finally:
         if inputs is not None:
             for iid in list(inputs.pads):
@@ -91,7 +95,8 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     dpi.enable_dpi_awareness()                          # before the display is initialised
     scale = dpi.ui_scale()
-    pygame.init()
+    pygame.display.init()
+    pygame.font.init()
     try:
         set_app_icon()
         screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)

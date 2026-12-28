@@ -78,6 +78,7 @@ class ManualDriving:
         self.clock = FrameClock(self.session.dt, self.dcfg.k_max)
         self.rt = RtMeter(self.dcfg.rt_window)
         self.wall_clock = wall_clock
+        self.audio = None
         self.present = present
         self.limit = limit
         self.ui_scale = ui_scale
@@ -108,6 +109,8 @@ class ManualDriving:
             self.brakes[CAR] = 0.0
             self.u = 0.0
             self.dashboard.reset(self.session, self.params, CAR)
+            if self.audio is not None:
+                self.audio.reset()
         elif action == Action.PAUSE:
             self.paused = not self.paused
         elif action == Action.PAUSE_ON:
@@ -179,6 +182,9 @@ class ManualDriving:
             draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
         else:
             self.dashboard.draw(self.art, self.session.state, self.hud)
+        if self.audio is not None:
+            self.audio.update(self.surface, self.paused, self.session.state[CAR],
+                              cmd.throttle, cmd.brake, dt_sim)
         if self.present is not None:
             self.present()
         if self.limit is not None:

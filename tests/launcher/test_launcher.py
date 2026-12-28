@@ -298,3 +298,30 @@ def test_exit_inside_header():
         button = exit_rect(size)
         assert button.bottom <= layout(size, 1).world.top
         assert button.right == size[0] - 6
+
+
+def test_engine_settings(ui, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("settings opened mixer")
+
+    monkeypatch.setattr(pygame.mixer, "init", forbidden)
+    ui.navigate("settings")
+    assert ui.form["engine_enabled"] and ui.form["engine_volume"] == 50
+    ui.draw()
+    for x, y in [(1160, 605)] + [(1050, 670)] * 4:
+        next(fn for rect, fn in ui.buttons if rect.collidepoint(x, y))()
+        ui.draw()
+    ui.save()
+    assert not preferences.read()["engine_enabled"]
+    assert preferences.read()["engine_volume"] == 30
+    ui.navigate("settings")
+    ui.form["engine_volume"] = 80
+    ui.navigate("train")
+    assert ui.form["engine_volume"] == 30
+    monkeypatch.setattr(pygame, "mixer", None)
+    ui.navigate("settings")
+    ui.draw()
+    assert not any(rect.collidepoint(1050, 670) for rect, _ in ui.buttons)
+    preferences.save(dict(engine_enabled=1, engine_volume=-1))
+    assert preferences.read()["engine_enabled"] is True
+    assert preferences.read()["engine_volume"] == 50

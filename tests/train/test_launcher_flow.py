@@ -27,7 +27,10 @@ def wait(job, stop=False):
     return job.result
 
 
-def test_workers_resume_and_view(tmp_path):
+def test_workers_resume_and_view(tmp_path, monkeypatch):
+    from racing import preferences
+    monkeypatch.setattr(preferences, "location", lambda: tmp_path / "settings.json")
+    pygame.mixer.quit()
     root = tmp_path.resolve()
     args = arguments(root, "first", "10000000", "cpu")
     args.extend(
@@ -50,3 +53,4 @@ def test_workers_resume_and_view(tmp_path):
     pygame.event.post(pygame.event.Event(pygame.QUIT))
     watch.watch(screen, options, run, 1.0, with_exit=True)
     assert pygame.display.get_surface() is screen
+    assert not pygame.mixer.get_init()

@@ -400,3 +400,30 @@ def test_dashboard_clearance(track, heading, zoom):
         radius = np.hypot(driver.rcfg.body_length, driver.rcfg.body_width) * cam.scale / 2
         assert radius <= x <= cam.W - radius
         assert 90 <= y - radius and y + radius <= cam.H - 90
+
+
+def test_audio_follows_applied_drive_only(track):
+    from racing.render.audio import EngineAudio
+
+    pairs = [(_app(track, script), script) for script in (Script(.9), Script(.9))]
+    app = pairs[0][0]
+    app.audio = EngineAudio(P, .5)
+    assert app.audio.box.tone.rpm == 1000
+    for action in (None, None, Action.PAUSE_ON, Action.PAUSE, Action.RECOVER, Action.RESTART):
+        old = app.audio.generation
+        for client, script in pairs:
+            if action:
+                script.press(action)
+            client.frame()
+        other = pairs[1][0]
+        np.testing.assert_array_equal(app.session.state, other.session.state)
+        np.testing.assert_array_equal(app.session.lap_T, other.session.lap_T)
+        assert app.audio.snapshot[2] == app.paused
+        assert app.audio.generation == old + (action in (Action.RECOVER, Action.RESTART))
+        if app.last_k:
+            assert app.audio.snapshot[1].load == pytest.approx(.9)
+    last = app.audio.snapshot
+    app.wall_clock = lambda: app._last
+    pairs[0][1].cmd = Command(0, 1, 0)
+    app.frame()
+    assert app.audio.snapshot == last

@@ -25,3 +25,14 @@ def test_headless_training_and_evaluation(tmp_path, monkeypatch, capsys):
     output = capsys.readouterr().out
     for item in ("final.zip", "lap1", "lap2", "reason", "verdict"):
         assert item in output
+
+
+def test_audio_forbidden_including_spawn(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    subprocess.run([sys.executable, "-m", "tests.train.audio_guard"], check=True,
+                   env={**os.environ, "APPDATA": str(tmp_path), "APEXRL_TEST_AUDIO_DIR": str(tmp_path)}, timeout=180)
+    assert len(list(tmp_path.glob("guard-*"))) >= 3
+    assert not (tmp_path / "audio-attempt").exists()

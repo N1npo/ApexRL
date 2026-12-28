@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "racing"
-version = "0.2.0"
+version = "0.3.0"
 description = "2D racing car simulator and RL agent"
 requires-python = ">=3.11"
 dependencies = ["numpy", "pygame>=2.5,<3", "gymnasium>=1.0,<2"]
@@ -27,4 +27,4 @@ markers = [
 ]
 
 [tool.setuptools.package-data]
-"racing.render" = ["assets/*.png"]
+"racing.render" = ["assets/*.png", "assets/gt3rs/*.wav", "assets/gt3rs/*.txt"]

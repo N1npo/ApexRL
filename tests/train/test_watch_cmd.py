@@ -70,3 +70,16 @@ def test_low_fps_close_interrupts_wait(monkeypatch):
     with pytest.raises(watch._WindowClosed):
         watch._wait(1.0)
     assert sleeps == [0.05]
+
+
+@pytest.mark.parametrize("enabled,volume", [(False, 50), (True, 0)])
+def test_muted_watch(smoke_run, monkeypatch, enabled, volume):
+    import pygame
+    from racing import preferences
+    from racing.train import watch
+
+    monkeypatch.setattr(preferences, "read", lambda: dict(engine_enabled=enabled, engine_volume=volume,
+                                                          language="en"))
+    monkeypatch.setattr(pygame.mixer, "init", lambda *a, **k: pytest.fail("opened mixer"))
+    monkeypatch.setattr(pygame, "init", lambda: pytest.fail("global init"))
+    assert watch.main([str(smoke_run), "--size", "320x240", "--max-frames", "2"]) == 0

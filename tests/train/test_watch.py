@@ -429,3 +429,56 @@ def test_quit_during_restart_at_4x(ring):
     assert viewer.reason == "off"
     viewer.events = lambda: [pygame.event.Event(pygame.QUIT)]
     assert not viewer.frame()
+
+
+@pytest.mark.parametrize("speed", [1, 2, 4])
+def test_audio_determinism(ring, speed):
+    from racing.render.audio import EngineAudio
+
+    clients = [make_viewer(ring, speed=speed, frame_dt=.017) for _ in range(2)]
+    viewer, _ = clients[0]
+    viewer.audio = EngineAudio(P, .5)
+    other = clients[1][0]
+    traces = [[], []]
+
+    def record(step, trace):
+        def wrapped(actions, **kwargs):
+            result = step(actions, **kwargs)
+            trace.append((actions.copy(), result[1].copy()))
+            return result
+        return wrapped
+
+    for (client, _), trace in zip(clients, traces):
+        client.core.step = record(client.core.step, trace)
+    for i in range(30):
+        for v, events in clients:
+            if i in (10, 12):
+                events.key(pygame.K_p)
+            if i == 22:
+                events.key(pygame.K_RETURN)
+            v.frame()
+        assert viewer.audio.snapshot[2] == viewer.paused
+        np.testing.assert_array_equal(viewer.obs, other.obs)
+        np.testing.assert_array_equal(viewer.core.session.state, other.core.session.state)
+        np.testing.assert_array_equal(viewer.core.session.lap_T, other.core.session.lap_T)
+        np.testing.assert_array_equal(viewer.core.pedals, other.core.pedals)
+        assert viewer.reason == other.reason
+    assert viewer.audio.generation == 2
+    assert len(traces[0]) == len(traces[1]) > 0
+    for (a, r), (other_a, other_r) in zip(*traces):
+        np.testing.assert_array_equal(a, other_a)
+        np.testing.assert_array_equal(r, other_r)
+
+
+def test_applied_audio_brake_and_end(ring):
+    from unittest.mock import Mock
+    viewer, _ = make_viewer(ring, policy=lambda obs: [[0, -.5]], frame_dt=.1)
+    viewer.audio = Mock()
+    viewer.frame()
+    assert viewer.audio.update.call_args.args[3:5] == pytest.approx((0, .15))
+    viewer.reason, viewer.end_left = "off", .15
+    viewer.frame()
+    assert viewer.audio.update.call_args.args[1]
+    viewer.frame()
+    viewer.audio.reset.assert_called_once()
+    assert not viewer.audio.update.call_args.args[1]
