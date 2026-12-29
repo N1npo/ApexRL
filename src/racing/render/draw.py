@@ -57,6 +57,7 @@ class TrackArt:
         self.cfg = cfg if cfg is not None else RenderConfig()
         self.gt3 = GT3()
         self.forest = None
+        self.stadium = None
         left, right = edges(track)
         m, n = track.M, self.cfg.chunk_segments
         self.left: list[np.ndarray] = []
@@ -88,6 +89,19 @@ class TrackArt:
         self.mark_half = 0.5 * np.hypot(x1 - x0, y1 - y0)
         self._minimaps: dict[tuple[int, int], Minimap] = {}
         self._dashboard_map: Minimap | None = None
+
+    def load_scenery(self, track_name: str, forest_preview: bool) -> None:
+        """Only interactive clients opt in. Never infer scenery from geometry."""
+        self.forest = self.stadium = None
+        if forest_preview:
+            from .forest import load_forest
+            self.forest = load_forest(self.track, track_name)
+        if track_name.lower() == "stadium":
+            from .stadium import load_stadium
+            self.stadium = load_stadium(self.track)
+
+    def covers(self, cam: Camera) -> bool:
+        return self.stadium is not None or (self.forest is not None and self.forest.covers(cam))
 
     # --- visibility ---
     def view_radius(self, cam: Camera) -> float:
@@ -186,9 +200,9 @@ def _smooth_track(surface, art, cam, chunks, marks):
     origin = np.array([cam.cx, cam.cy])
     # pygame AA coordinates address pixel centres.
     center = np.array([cam.W / 2 - .5, cam.H / 2 - .5])
-    covered = art.forest is not None and art.forest.covers(cam)
+    covered = art.covers(cam)
     if covered:
-        art.forest.draw(surface, cam)
+        (art.stadium or art.forest).draw(surface, cam)
         # A circle around a wide viewport also selects long stretches of
         # invisible road. Reject their strokes before building AA ribbons.
         ids = np.asarray(chunks)
@@ -379,7 +393,7 @@ def draw_frame(
     default rasterization for existing consumers such as Gymnasium rgb_array.
     """
     p = params if params is not None else CarParams()
-    if not (smooth and art.forest is not None and art.forest.covers(camera)):
+    if not (smooth and art.covers(camera)):
         surface.fill(art.cfg.background)
     draw_track(surface, art, camera, clip=clip, smooth=smooth)
     length = art.cfg.body_length * camera.scale

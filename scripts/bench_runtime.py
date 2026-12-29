@@ -62,9 +62,9 @@ def scenery(track, plain):
                        renderer="OpenCV" if scene and scene._cv else "pygame")
 
 
-def drive(v, manual, detail, seconds):
+def drive(v, manual, detail, seconds, *, warmup=0):
     rows = []
-    scene = v.art.forest
+    scene = v.art.forest or getattr(v.art, "stadium", None)
     peak = 0
     count = 0
     dt = .001 if manual else v.T
@@ -129,6 +129,14 @@ def drive(v, manual, detail, seconds):
                 raise RuntimeError("Interrupted finish")
             off |= bool(v.session.off[0])
         session = v.session
+    if warmup:
+        rows = rows[next(i for i, r in enumerate(rows) if r["shown"] >= warmup*1000):]
+        elapsed = (rows[-1]["shown"]-rows[0]["shown"])*.001
+        sim = sum(r["ticks"] for r in rows[1:])*dt
+        return dict(wall_s=elapsed, rt=sim/elapsed, fps=(len(rows)-1)/elapsed,
+                    distance=rows[-1]["progress"]-rows[0]["progress"],
+                    finish_m=rows[-1]["progress"], off=off, cache_bytes=peak,
+                    all=summarize(rows))
     report = summarize(rows)
     if manual:
         report["stages"]["policy"] = None

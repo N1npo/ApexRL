@@ -95,9 +95,7 @@ class AgentViewer:
         self._input_gain = -np.expm1(-self.T / np.array([0.100, 0.060, 0.060]))
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
         self.art = TrackArt(track, self.rcfg)
-        if forest_preview:
-            from racing.render.forest import load_forest
-            self.art.forest = load_forest(track, track_name)
+        self.art.load_scenery(track_name, forest_preview)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
         self.events = events if events is not None else pygame.event.get
         self.wall_clock, self.present, self.limit = wall_clock, present, limit

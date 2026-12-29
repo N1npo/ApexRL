@@ -66,9 +66,7 @@ class ManualDriving:
         self.dcfg = drive_cfg if drive_cfg is not None else DriveConfig()
         self.session = session if session is not None else make_session(track, params, 0.0, 0.0, 0.0, 0.0)
         self.art = TrackArt(track, self.rcfg)
-        if forest_preview:
-            from racing.render.forest import load_forest
-            self.art.forest = load_forest(track, track_name)
+        self.art.load_scenery(track_name, forest_preview)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
         self.dashboard = Dashboard(surface, ui_scale, track_name)
         self.window = Window()
