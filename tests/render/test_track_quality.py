@@ -6,7 +6,7 @@ import numpy as np
 import pygame
 import pytest
 
-from racing.render.camera import Camera
+from racing.render.camera import HEADING_UP, NORTH_UP, Camera, target_phi, world_to_screen
 from racing.render.draw import TrackArt, draw_track
 from racing.track import technical
 
@@ -63,6 +63,43 @@ def test_mark_width(art, index):
     width = c.minisector_width_px if index else c.start_line_width_px
     coverage = (line - c.asphalt[0]) / (color[0] - c.asphalt[0])
     assert coverage.sum() == pytest.approx(width, abs=.1)
+
+
+@pytest.mark.parametrize("index", [1, 4], ids=["straight", "bend"])
+@pytest.mark.parametrize("mode", [NORTH_UP, HEADING_UP])
+@pytest.mark.parametrize("zoom", [1, 4])
+def test_minisector_meets_edges(art, monkeypatch, index, mode, zoom):
+    marks = art.marks.copy()
+    right, left = marks[index]
+    dx, dy = left - right
+    phi = target_phi(mode, math.atan2(-dx, dy))
+    scale = 5 * zoom
+    center = art.mark_mid[index] + np.array([.25, .375]) / scale
+    cam = Camera(*center, phi, scale, 300, 300, mode, zoom)
+    pixels = render(art, cam)
+    np.testing.assert_array_equal(art.marks, marks)
+    monkeypatch.setattr(art, "visible_marks", lambda cam: [])
+    bare = render(art, cam)
+
+    # Opaque white pixels and the exterior must survive at both ends.
+    changed = np.any(pixels != bare, axis=2)
+    protected = np.all(bare == art.cfg.edge, axis=2) | np.all(bare == art.cfg.background, axis=2)
+    assert not np.any(changed & protected)
+
+    # Follow the stroke through pixel centres, including the last asphalt
+    # pixel next to each AA fringe. A gap would expose untouched asphalt.
+    a, b = np.column_stack(world_to_screen(cam, *marks[index].T)) - .5
+    length = np.linalg.norm(b - a)
+    direction = (b - a) / length
+    samples = a + np.arange(0, length, .25)[:, None] * direction
+    x, y = np.rint(samples).astype(int).T
+    assert np.all(changed[x, y] | np.any(bare[x, y] != art.cfg.asphalt, axis=1))
+
+    # Compare colour and width away from the endpoints with the original stroke.
+    expected = pygame.surfarray.make_surface(bare)
+    pygame.draw.aaline(expected, art.cfg.minisector, a, b)
+    np.testing.assert_allclose(pixels[140:160, 140:160],
+                               pygame.surfarray.array3d(expected)[140:160, 140:160], atol=1)
 
 
 def test_edge_join(art):

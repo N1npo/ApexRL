@@ -205,24 +205,34 @@ def _smooth_track(surface, art, cam, chunks, marks):
         outlines.append((poly, normal))
     if art.forest is not None and not covered:
         art.forest.draw(surface, cam)
+    # Inset in screen pixels so the join stays fixed at every zoom. Paint
+    # the edges over the AA tips, but keep the full start line on top.
+    start = None
+    color = c.minisector if art.forest is None else (40, 40, 42)
+    for j in marks:
+        points = (art.marks[j] - origin) @ transform + center
+        dx, dy = points[1] - points[0]
+        length = math.hypot(dx, dy)
+        normal = np.array([-dy, dx]) / max(length, 1e-12)
+        if j == 0:
+            start = points, normal
+        elif length > c.edge_width_px:
+            inset = np.array([dx, dy]) * (c.edge_width_px / (2 * length))
+            points[0] += inset
+            points[1] -= inset
+            _stroke(surface, color, points, c.minisector_width_px, normal)
     for poly, normal in outlines:
         n = len(normal)
         for side in (poly[:n], poly[n:][::-1]):
             _stroke(surface, c.edge, side, c.edge_width_px, normal)
-    for j in marks:
-        points = (art.marks[j] - origin) @ transform + center
-        dx, dy = points[1] - points[0]
-        normal = np.array([-dy, dx]) / max(math.hypot(dx, dy), 1e-12)
-        color = c.minisector if j else c.start_line
-        if j and art.forest is not None:
-            color = (40, 40, 42)
-        width = c.minisector_width_px if j else c.start_line_width_px
-        _stroke(surface, color, points, width, normal)
+    if start is not None:
+        points, normal = start
+        _stroke(surface, c.start_line, points, c.start_line_width_px, normal)
 
 
 def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool = True,
                *, smooth: bool = False) -> None:
-    """Asphalt, edge lines, then the start line and minisector marks.
+    """Draw asphalt, edge lines, start line and minisector marks.
 
     With ``clip`` only chunks and marks touching the view circle are drawn; the others
     give no pixels, so the picture is the same (``clip=False`` is a debugging switch).
