@@ -109,6 +109,7 @@ class DashboardChrome:
         # Reserve each field once so changing digit widths never move its neighbours.
         self._status_widths = [self._body.size(s)[0] for s in
                                ("LAST 00:00.000 INVALID", "ASSIST OFF", "FPS 0000", "RT x00.00")]
+        self.badge_height = round(92 * min(self.scale, world.w / 1224))
         self._label = label
         self._font = font
         logo = label("APEX RL", world.top * 2, WHITE)
@@ -163,7 +164,7 @@ class DashboardChrome:
         self._put(surface, hud.delta or "--.---", size, .837 * w, h // 2, .15 * w, color, left=True)
 
     def _speed(self, surface, hud):
-        h = round(92 * min(self.scale, self.layout.world.w / 1224))
+        h = self.badge_height
         y = self.layout.world.bottom - h - h // 10
         # Hide the hard edge of the speed badge under the opaque stroke.
         pygame.draw.polygon(surface, INK, [(10, y + h), (10 + round(.34*h), y),
@@ -173,6 +174,22 @@ class DashboardChrome:
         self._put(surface, hud.speed.split()[0], h * .53, h, y + .38 * h, h * 1.15)
         self._put(surface, "km/h", h * .2, h * .89, y + .76 * h, h)
         self._put(surface, hud.gear, h * .39, h * 2.06, y + h // 2, h * .5)
+
+    def indicator_strip(self, surface, count):
+        """Draw the extension beside the gear and return the first slot."""
+        h = self.badge_height
+        height = round(.413 * h)
+        bottom = self.layout.world.bottom - h // 10 + 1
+        left = round(2.37 * h)
+        lean = round(.34 * height)
+        pitch = round(.5 * h)
+        right = left + lean + 4 + count * pitch
+        top = bottom - height
+        pygame.draw.polygon(surface, INK, [(left, bottom), (left + lean, top),
+                                           (right + lean, top), (right, bottom)])
+        for x in (left, right):
+            _slash(surface, x, top, height, max(1, round(h / 46)), LINE)
+        return pygame.Rect(left + lean + 2, top, pitch, height)
 
     def _status(self, surface, hud):
         size = round(20 * self.scale)

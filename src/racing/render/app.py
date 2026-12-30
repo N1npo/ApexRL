@@ -61,6 +61,7 @@ class ManualDriving:
         assist: bool = True,
         track_name: str = "TRACK",
         forest_preview: bool = False,
+        night: bool = False,
     ) -> None:
         self.track, self.params, self.surface, self.inputs = track, params, surface, inputs
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
@@ -84,6 +85,7 @@ class ManualDriving:
         self.ui_scale = ui_scale
         self.assist = assist
         self.gt3 = True
+        self.night = self.headlights = night
         self.brakes = np.zeros(self.session.n)
         self.paused = False
         self.gear_pending = False
@@ -123,6 +125,8 @@ class ManualDriving:
             self.camera = zoom(self.camera, +1, self.rcfg)
         elif action == Action.ZOOM_OUT:
             self.camera = zoom(self.camera, -1, self.rcfg)
+        elif action == Action.LIGHTS:
+            self.headlights = not self.headlights
         elif action == Action.VIEW:
             self.gt3 = not self.gt3
         elif action == Action.CAMERA:
@@ -178,6 +182,7 @@ class ManualDriving:
             self.dashboard.world, self.art, self.session, self.camera, steer,
             params=self.params, gt3=self.gt3, brakes=self.brakes, smooth=True,
             minimap=self.dashboard.layout is None, tyre_marks=self.tyre_marks,
+            night=self.night, headlights=self.headlights,
         )
         self.hud = hud_model(
             self.track, self.session, CAR, applied.u, applied.throttle, applied.brake,
@@ -185,8 +190,9 @@ class ManualDriving:
         )
         if self.dashboard.layout is None:
             draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
+            self.dashboard.draw_headlights(self.headlights)
         else:
-            self.dashboard.draw(self.art, self.session.state, self.hud)
+            self.dashboard.draw(self.art, self.session.state, self.hud, headlights=self.headlights)
         if self.audio is not None:
             self.audio.update(self.surface, self.paused, self.session.state[CAR],
                               cmd.throttle, cmd.brake, dt_sim)

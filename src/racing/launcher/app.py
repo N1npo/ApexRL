@@ -46,6 +46,7 @@ CONTROLS = (
     ("Пауза", "Pause", "P / Esc", "Start"),
     ("Камера", "Camera", "C", "LB / RB"),
     ("Масштаб", "Zoom", "+ / −", "D-pad ↑ ↓"),
+    ("Фары", "Headlights", "H", "—"),
     ("Вид колёс", "Wheel view", "V", "—"),
     ("Ассист руля", "Steering assist", "Tab", ("Стик (наж.)", "Click LS")),
     ("Полный экран", "Fullscreen", "F11", "—"),
@@ -226,10 +227,16 @@ class Launcher(View):
         language.activate()
         pygame.key.set_repeat()
         try:
-            args = parse_args(["--track", self.form["track"], "--size", self.form["size"]])
+            period = self.form["time_of_day"]
+            args = parse_args(["--track", self.form["track"], "--size", self.form["size"],
+                               "--time-of-day", period])
             screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
+            if period != self.settings["time_of_day"]:
+                preferences.save({"time_of_day": period})
+                self.settings["time_of_day"] = period
             if demo:
                 watch, options, run = demo
+                options.time_of_day = period
                 watch.watch(screen, options, run, dpi.ui_scale(), self.form["fullscreen"], True)
             else:
                 drive(screen, args, dpi.ui_scale(), self.form["fullscreen"])
@@ -349,7 +356,7 @@ class Launcher(View):
             self.pad_online = gamepad_connected()
             self.pad_next = now + 500
         color = "#79deb1" if self.pad_online else DIM
-        x, y = 68, 563
+        x, y = 392, 641
         pygame.draw.lines(
             self.canvas,
             color,
@@ -381,7 +388,7 @@ class Launcher(View):
         self.text(self.tr("keyboard"), 1040, 315, 15, DIM, center=True)
         self.text(self.tr("pad"), 1171, 315, 15, DIM, center=True)
         for i, (ru, eng, keys, pad) in enumerate(CONTROLS):
-            y = 344 + i * 28
+            y = 344 + i * 27
             if i % 2 == 0:
                 self.box((811, y - 14, 426, 28), "#1e2024", None, 3)
             self.text(eng if en else ru, 824, y, 16, width=157)
@@ -579,15 +586,17 @@ class Launcher(View):
             )
         elif self.page == "demo":
             self.title(68, 291, t("demo"))
-            self.text(t("demo_keys"), 68, 568, 16, DIM, width=680)
+            self.text(t("demo_keys"), 68, 614, 16, DIM, width=680)
             self.selector(340)
             self.field(448, "demo_track", TRACKS, label="track")
             self.field(505, "speed", ("0.25", "0.5", "1", "2", "4", "8"))
-            self.button((66, 602, 280, 52), t("watch"), self.launch if self.source else None, primary=True)
+            self.field(557, "time_of_day", preferences.TIMES)
+            self.button((66, 640, 280, 52), t("watch"), self.launch if self.source else None, primary=True)
         else:
             self.title(68, 291, t(self.page))
             if self.page == "drive":
                 self.field(344, "track", TRACKS)
+                self.field(524, "time_of_day", preferences.TIMES)
                 self.pad_status()
             else:
                 self.field(344, "language", ("ru", "en"))

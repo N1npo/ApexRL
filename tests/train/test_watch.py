@@ -519,3 +519,28 @@ def test_interpolated_marks(ring, monkeypatch):
     now += 2*T
     v.frame()
     assert marks.count == 0 and marks.tip is None and marks.now == 0
+
+
+def test_interpolated_lights(ring, monkeypatch):
+    from racing.render.lighting import Lighting
+
+    poses = []
+    monkeypatch.setattr(Lighting, "draw", lambda self, screen, cam, car, *rest: poses.append(car.copy()))
+    v, _ = make_viewer(ring, night=True, frame_dt=1.5*T)
+    v.frame()
+    np.testing.assert_array_equal(poses[0], v.draw_state[0])
+    assert not np.array_equal(poses[0], v.core.session.state[0])
+
+
+def test_viewer_headlights(ring):
+    v, events = make_viewer(ring, night=True)
+    assert v.headlights
+    for key in (pygame.K_h, pygame.K_h, pygame.K_v, pygame.K_RETURN):
+        events.key(key)
+        v.frame()
+    assert v.night and not v.headlights and not v.gt3
+    events.queue.append([pygame.event.Event(pygame.KEYUP, key=pygame.K_h)])
+    events.key(pygame.K_h)
+    v.frame()
+    v.frame()
+    assert v.headlights

@@ -16,7 +16,7 @@ BODY = pygame.image.load(Path(gt3.__file__).with_name("assets") / "gt3.png")
 LENGTH = RenderConfig().body_length
 
 
-def draw(sprite, n, length, heading, smooth=True, shift=(0, 0), brake=False):
+def draw(sprite, n, length, heading, smooth=True, shift=(0, 0), brake=False, headlights=False):
     cam = Camera(0, 0, 0.3, length / LENGTH, n, n)
     state = np.zeros((1, 21))
     state[0, st.PSI] = cam.phi + math.radians(heading)
@@ -25,8 +25,28 @@ def draw(sprite, n, length, heading, smooth=True, shift=(0, 0), brake=False):
     state[0, st.X] = (c * dx + s * dy) / cam.scale
     state[0, st.Y] = (s * dx - c * dy) / cam.scale
     surface = pygame.Surface((n, n), pygame.SRCALPHA)
-    assert sprite.draw(surface, cam, state, P, length, [brake], smooth=smooth)
+    assert sprite.draw(surface, cam, state, P, length, [brake], smooth=smooth, headlights=headlights)
     return surface
+
+
+@pytest.mark.parametrize("smooth", [False, True])
+@pytest.mark.parametrize("heading", [0, 90, 137])
+def test_headlights_on_body(smooth, heading):
+    sprite = gt3.GT3()
+    def frame(on, brake):
+        return rgb(draw(sprite, 240, 180, heading, smooth, brake=brake, headlights=on))
+
+    off, on = frame(False, False), frame(True, False)
+    braking = frame(True, True)
+    angle = math.radians(heading)
+    x, y = np.ogrid[-120:120, -120:120]
+    forward = x * math.cos(angle) - y * math.sin(angle)
+    lateral = x * math.sin(angle) + y * math.cos(angle)
+    for side in (-1, 1):
+        lens = (forward > 45) & (lateral * side > 15)
+        assert (on[lens, 2] - off[lens, 2]).max() > 100
+    np.testing.assert_array_equal(on[forward > 0], braking[forward > 0])
+    np.testing.assert_array_equal(braking[forward < 0], frame(False, True)[forward < 0])
 
 
 def reference(source, n, length, heading):

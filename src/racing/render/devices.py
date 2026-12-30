@@ -26,6 +26,7 @@ class Action(enum.Enum):
     PAUSE_ON = "pause_on"      # set (the active pad was disconnected)
     ZOOM_IN = "zoom_in"
     ZOOM_OUT = "zoom_out"
+    LIGHTS = "lights"
     VIEW = "view"
     CAMERA = "camera"
     ASSIST = "assist"
@@ -55,6 +56,7 @@ KEY_ACTIONS = {
     pygame.K_MINUS: Action.ZOOM_OUT,
     pygame.K_KP_MINUS: Action.ZOOM_OUT,
     pygame.K_F11: Action.FULLSCREEN,
+    pygame.K_h: Action.LIGHTS,
     pygame.K_v: Action.VIEW,
     pygame.K_c: Action.CAMERA,
     pygame.K_TAB: Action.ASSIST,
@@ -153,6 +155,8 @@ class InputDevices:
             if t == pygame.QUIT:
                 actions.append(Action.QUIT)
             elif t == pygame.KEYDOWN:
+                if ev.key == pygame.K_h and ev.key in self.keys:
+                    continue
                 self.keys.add(ev.key)
                 if ev.key == pygame.K_q and getattr(ev, "mod", 0) & pygame.KMOD_CTRL:
                     actions.append(Action.QUIT)

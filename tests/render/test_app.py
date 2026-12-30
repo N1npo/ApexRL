@@ -456,3 +456,31 @@ def test_marks_recovery(track, reverse):
     inputs.press(Action.RESTART)
     app.frame()
     assert marks.count == 0
+
+
+def test_light_command(track):
+    from racing.render.devices import InputDevices
+    inputs = InputDevices(DCFG, use_pad=False)
+    down = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h)
+    up = pygame.event.Event(pygame.KEYUP, key=pygame.K_h)
+    assert inputs.handle([down, down, up, down]) == [Action.LIGHTS, Action.LIGHTS]
+    app = _app(track, Script())
+    assert not app.headlights
+    for action in (Action.LIGHTS, Action.VIEW, Action.RESTART):
+        app._apply(action)
+    assert app.headlights and not app.night and not app.gt3
+
+
+def test_time_override(tmp_path, monkeypatch):
+    from racing import preferences
+    from racing.render.__main__ import parse_args
+    from racing.train import watch
+
+    monkeypatch.setattr(preferences, "location", lambda: tmp_path / "prefs.json")
+    preferences.save({"time_of_day": "night"})
+    for parser, args in ((parse_args, []), (watch.parse_args, ["example"])):
+        assert parser(args).time_of_day == "night"
+        assert parser(args + ["--time-of-day", "day"]).time_of_day == "day"
+        with pytest.raises(SystemExit):
+            parser(args + ["--time-of-day", "dusk"])
+    assert preferences.read()["time_of_day"] == "night"

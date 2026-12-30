@@ -56,6 +56,7 @@ class TrackArt:
         self.track = track
         self.cfg = cfg if cfg is not None else RenderConfig()
         self.gt3 = GT3()
+        self.lighting = None
         self.forest = None
         self.stadium = None
         self.circle = None
@@ -93,6 +94,7 @@ class TrackArt:
 
     def load_scenery(self, track_name: str, forest_preview: bool) -> None:
         """Only interactive clients opt in. Never infer scenery from geometry."""
+        self.lighting = None
         self.forest = self.stadium = self.circle = None
         if forest_preview:
             from .forest import load_forest
@@ -396,6 +398,8 @@ def draw_frame(
     clip: bool = True,
     minimap: bool = True,
     tyre_marks=None,
+    night=False,
+    headlights=False,
 ) -> None:
     """Paint one frame: background, track, cars (``steer`` (N,) rad turns the front wheels), minimap.
 
@@ -407,10 +411,22 @@ def draw_frame(
     if not (smooth and art.covers(camera)):
         surface.fill(art.cfg.background)
     draw_track(surface, art, camera, clip=clip, smooth=smooth, tyre_marks=tyre_marks)
+    if night or headlights:
+        if art.lighting is None or art.lighting.night != night:
+            from .lighting import Lighting
+            art.lighting = Lighting(art, night)
+        nose = (p.a - p.b + art.cfg.body_length) / 2
+        art.lighting.draw(surface, camera, session.state[0], nose, headlights)
+        braking = brakes is not None and brakes[0] > 0
+        if night and braking:
+            art.lighting.draw_brake_spill(surface, camera, session.state[0], nose - art.cfg.body_length)
     length = art.cfg.body_length * camera.scale
     if not (gt3 and length >= art.cfg.min_car_px
-            and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth)):
+            and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth, headlights=headlights)):
         draw_cars(surface, camera, session.state, p, art.cfg, steer)
+        if headlights or night:
+            from .lighting import diagnostic_lamps
+            diagnostic_lamps(surface, camera, session.state[0], nose, art.cfg, headlights, braking)
     if minimap:
         draw_minimap(surface, art, session.state)
 

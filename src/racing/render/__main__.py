@@ -23,6 +23,7 @@ from . import dpi, language  # noqa: E402
 from .window import set_app_icon, enter_fullscreen  # noqa: E402
 from .app import ManualDriving  # noqa: E402
 from .config import DriveConfig  # noqa: E402
+from .pacing import FramePacer  # noqa: E402
 from .devices import InputDevices  # noqa: E402
 
 TRACKS = {"technical": technical, "stadium": stadium, "circle": circle}
@@ -39,10 +40,14 @@ def _size(text: str) -> tuple[int, int]:
 
 
 def parse_args(argv=None) -> argparse.Namespace:
+    from racing import preferences
+
     d = DriveConfig()
     ap = argparse.ArgumentParser(prog="python -m racing.render", description="Manual driving on a race track.")
     ap.add_argument("--track", choices=sorted(TRACKS), default="technical")
     ap.add_argument("--size", type=_size, default=d.window_size, help="window size in physical pixels, WxH")
+    ap.add_argument("--time-of-day", choices=preferences.TIMES, default=preferences.read().get("time_of_day", "day"),
+                    help="override saved lighting for this session")
     add_forest_options(ap)
     ap.add_argument("--fps", type=int, default=d.fps, help="frame cap")
     ap.add_argument("--max-frames", type=int, default=None, help="quit with code 0 after N frames")
@@ -65,13 +70,12 @@ def drive(screen, args, scale, fullscreen=False):
         from .audio import engine_output
 
         with engine_output(params) as output:
-            frame_cap = pygame.time.Clock()
             app = ManualDriving(
                 track, params, screen, inputs,
                 session=make_session(track, params, 0.0, 0.0, 0.0, 0.0),   # standing on the start line
+                night=args.time_of_day == "night",
                 forest_preview=use_forest(args.track, args.forest_preview),
-                present=pygame.display.flip,
-                limit=lambda: frame_cap.tick(cfg.fps),
+                present=FramePacer(cfg.fps, pygame.display.flip),
                 drive_cfg=cfg,
                 track_name=args.track,
                 ui_scale=scale,

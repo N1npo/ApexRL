@@ -68,6 +68,33 @@ def test_bounds_and_chrome(size, scale):
                               rect.top - bounds.heading // 2))[:3] == RED
 
 
+@pytest.mark.parametrize("size", [(1000, 600), (1280, 720), (1600, 900), (1920, 1080)])
+@pytest.mark.parametrize("russian", [False, True])
+def test_headlights_beside_gear(size, russian, monkeypatch):
+    from racing.render import language
+    from racing.render.dashboard import Dashboard
+
+    monkeypatch.setattr(language, "russian", russian)
+    screen = pygame.Surface(size)
+    panel = Dashboard(screen, 1.5, "technical")
+    chrome = panel.chrome
+    chrome.draw(screen, HUD, "technical")
+    before = pygame.surfarray.array3d(screen)
+    panel.draw_headlights(False)
+    off = pygame.surfarray.array3d(screen)
+    pygame.surfarray.blit_array(screen, before)
+    panel.draw_headlights(True)
+    on = pygame.surfarray.array3d(screen)
+    world = panel.layout.world
+    h = chrome.badge_height
+    x, y = ((on != off).any(axis=2)).nonzero()
+    assert x.min() > 2.32 * h and x.max() < 3.1 * h
+    assert y.min() > world.bottom - .55 * h and y.max() < world.bottom
+    end = round(3.35 * h)
+    assert (on[end:] == before[end:]).all()
+    assert (on[:round(2.32 * h)] == before[:round(2.32 * h)]).all()
+
+
 @pytest.mark.parametrize("delta,color", [(None, WHITE), (0, WHITE), (-.342, GREEN), (.342, RED)])
 def test_timing_and_gear(delta, color):
     screen = pygame.Surface((1600, 900))
