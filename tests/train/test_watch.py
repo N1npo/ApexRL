@@ -482,3 +482,40 @@ def test_applied_audio_brake_and_end(ring):
     viewer.frame()
     viewer.audio.reset.assert_called_once()
     assert not viewer.audio.update.call_args.args[1]
+
+
+def test_interpolated_marks(ring, monkeypatch):
+    from racing.track import wheel_positions
+
+    now = 0.
+    v, events = make_viewer(ring, wall_clock=lambda: now)
+    marks = v.tyre_marks
+    monkeypatch.setattr("racing.train.watch.slip_intensity", lambda car, params: np.ones(4))
+    now = 1.5 * T
+    v.frame()
+    assert v.ticks == 1 and marks.count == 0
+    now = 4.25 * T
+    v.frame()
+    assert v.ticks == 4 and marks.count == 2
+    v.prev[0, st.PSI] = np.pi - .01
+    state = v.core.session.state.copy()
+    state[0, st.PSI] = -np.pi + .01
+    v.core.session = dataclasses.replace(v.core.session, state=state)
+    now = 4.5 * T
+    v.frame()
+    assert v.ticks == 4 and marks.count == 2
+    assert v.draw_state[0, st.PSI] == pytest.approx(np.pi)
+    np.testing.assert_allclose(marks.tip[:, 2:4], wheel_positions(v.draw_state, P)[0])
+    assert marks.now == pytest.approx(3.5 * T)
+    events.key(pygame.K_p)
+    now += T
+    v.frame()
+    assert v.paused and marks.now == pytest.approx(3.5 * T)
+    v.paused = False
+    v.reason, v.end_left = "off", 2*T
+    now += T
+    v.frame()
+    np.testing.assert_allclose(marks.tip[:, 2:4], wheel_positions(v.core.session.state, P)[0])
+    now += 2*T
+    v.frame()
+    assert marks.count == 0 and marks.tip is None and marks.now == 0

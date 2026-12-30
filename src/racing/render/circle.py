@@ -6,6 +6,7 @@ import numpy as np
 import pygame
 
 from .projection import BakedScene
+from .ground import Ground, ROAD, GRAVEL
 
 PPM = 24
 VERGE = (120, 139, 107)
@@ -27,6 +28,8 @@ class TestPad:
         self.width = self.height = 2 * extent
         if (self.width * PPM)**2 * 4 > 84 * 1024**2:
             raise ValueError("Circle exceeds the scenery budget")
+
+        self.ground = Ground(self, PPM)
 
     def point(self, x, y):
         return round((x-self.left)*PPM), round((self.top-y)*PPM)
@@ -70,21 +73,25 @@ class TestPad:
             pygame.draw.circle(stamp, color, (24, 24), r)
         for angle in range(0, 360, 10):
             for radius in (self.inner-1, self.outer+1):
-                image.blit(stamp, stamp.get_rect(center=self.radial(angle, radius)))
+                centre = self.radial(angle, radius)
+                image.blit(stamp, stamp.get_rect(center=centre))
+                self.ground.box(pygame.Rect(centre[0]-9, centre[1]-9, 18, 18))
 
     def service_area(self, image):
         if self.inner < 35:
             return
 
-        def box(color, x, y, w, h, radius=0):
+        def box(color, x, y, w, h, radius=0, *, solid=False):
             rect = pygame.Rect(self.point(x, y+h), (round(w*PPM), round(h*PPM)))
             pygame.draw.rect(image, color, rect, border_radius=round(radius*PPM))
+            if solid:
+                self.ground.box(rect)
 
         # A ribbed metal roof with a ridge, skylights and an ochre door canopy.
         x = 9-self.inner
         box((150, 155, 155), x, -11, 21, 22)
         box((99, 107, 111), x+1, -9, 10, 17)
-        box((65, 78, 86), x, -8, 10, 17)
+        box((65, 78, 86), x, -8, 10, 17, solid=True)
         for i in range(33):
             y = -7.8+i*.5
             box((205, 213, 214), x+.2, y, 4.8, .46)
@@ -92,13 +99,13 @@ class TestPad:
         box(PAINT, x+4.85, -8, .3, 17)
         for y in (-6, -1, 4):
             box((89, 114, 125), x+1.4, y, 2.5, 2)
-            box((238, 162, 46), x+9.7, y-.5, .65, 3)
+            box((238, 162, 46), x+9.7, y-.5, .65, 3, solid=True)
         for y in (-7, -3.5, 0, 3.5, 7):
             box(PAINT, x+14, y, 6, .1)
         for y, color in ((-6.2, (232, 233, 227)), (-2.7, (62, 101, 135)), (4.3, (185, 71, 47))):
             u = x+14.7
             box((92, 100, 103), u+.18, y-.2, 4.6, 2, .4)
-            box(color, u, y, 4.6, 2, .4)
+            box(color, u, y, 4.6, 2, .4, solid=True)
             box((43, 58, 68), u+.7, y+.15, 2.8, 1.7, .35)
             box(color, u+1.3, y+.25, 1.4, 1.5, .18)
             for dy in (.25, 1.4):
@@ -108,8 +115,12 @@ class TestPad:
         image = pygame.Surface((self.width*PPM, self.height*PPM), pygame.SRCALPHA)
         image.fill(VERGE)
         center = self.point(0, 0)
-        pygame.draw.circle(image, (145, 147, 140), center, round((self.outer+27)*PPM))
-        pygame.draw.circle(image, PAVEMENT, center, round((self.outer+26)*PPM))
+        rim = round((self.outer+27)*PPM)
+        pygame.draw.circle(image, (145, 147, 140), center, rim)
+        self.ground.disc(center, rim, GRAVEL)
+        radius = round((self.outer+26)*PPM)
+        pygame.draw.circle(image, PAVEMENT, center, radius)
+        self.ground.disc(center, radius, ROAD)
         for offset in (-2.6, -.85, .85, 2.6):
             r = round((self.radius+offset)*PPM)
             pygame.draw.circle(image, (164, 167, 168), center, r+7, 14)

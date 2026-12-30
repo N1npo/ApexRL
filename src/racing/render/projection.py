@@ -105,6 +105,7 @@ class BakedScene(WorldProjection):
         self.left, self.top = plan.left, plan.top
         self.width, self.height = plan.width, plan.height
         self.base = plan.bake()
+        self.ground = plan.ground.pack()
         self.levels = OrderedDict()
         for k in reversed(self.scales[:-1]):
             self._level(k)
@@ -112,7 +113,8 @@ class BakedScene(WorldProjection):
 
     @property
     def cache_bytes(self):
-        return _bytes(self.base) + _bytes(self.buffer) + sum(map(_bytes, self.levels.values()))
+        return (_bytes(self.base) + _bytes(self.buffer) + self.ground.data.nbytes
+                + sum(map(_bytes, self.levels.values())))
 
     def _trim(self, extra=0):
         while self.levels and self.cache_bytes+extra > self.limit:

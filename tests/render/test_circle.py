@@ -94,3 +94,38 @@ def test_cone_exit(art):
             assert np.hypot(car[st.X]-43, car[st.Y]) < 2
             return
     pytest.fail("Expected off-track event")
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("zoom", [1, 4])
+def test_marks_follow_pad_not_track_limits(art, fallback, zoom):
+    from racing.render.ground import ROAD, TURF, OBJECT
+    from racing.render.tyre_marks import TyreMarks
+
+    ground = art.circle.ground
+    np.testing.assert_array_equal(
+        ground.sample(np.array([57, 60, 84, -30, -19]), np.array([0, 0, 0, 0, -2.7])),
+        [OBJECT, ROAD, TURF, OBJECT, OBJECT])
+    marks = TyreMarks(CarParams())
+    if fallback:
+        marks.cv = None
+    marks.head = marks.count = 1
+    marks.times[0] = 0
+    marks.segments[:, 0] = 0
+    marks.segments[0, 0] = [42, 0, 90, 0, 1]
+    screen = pygame.Surface((360, 180))
+    for x in (57, 82):
+        for i in range(7):
+            cam = Camera(x+i*.02, .05*i, .05*i, 9*zoom, 360, 180)
+            def pixel(u):
+                return np.array(screen.get_at(tuple(map(int, world_to_screen(cam, u, 0))))[:3], dtype=int)
+            draw_track(screen, art, cam, smooth=True)
+            before = [pixel(u) for u in (x-2, x, x+2)]
+            draw_track(screen, art, cam, smooth=True, tyre_marks=marks)
+            assert pixel(x-2).mean() < before[0].mean() - 40
+            if x == 57:
+                np.testing.assert_array_equal(pixel(x), before[1])
+                assert pixel(x+2).mean() < before[2].mean() - 40
+            else:
+                assert 8 < before[2].mean() - pixel(x+2).mean() < 65
+                assert pixel(x+2)[1] > pixel(x+2)[2]

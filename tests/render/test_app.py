@@ -427,3 +427,32 @@ def test_audio_follows_applied_drive_only(track):
     pairs[0][1].cmd = Command(0, 1, 0)
     app.frame()
     assert app.audio.snapshot == last
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_marks_recovery(track, reverse):
+    inputs = Script(throttle=1.)
+    app = _app(track, inputs)
+    if reverse:
+        inputs.press(Action.GEAR)
+    app.run(8)
+    marks = app.tyre_marks
+    n, now = marks.count, marks.now
+    assert n > 0 and not marks.segments[:2, :n, 4].any()
+    assert marks.segments[2:, :n, 4].all()
+    assert (app.session.state[0, st.VX] < 0) == reverse
+    inputs.press(Action.PAUSE)
+    app.frame()
+    assert (marks.count, marks.now) == (n, now)
+    inputs.press(Action.RECOVER)
+    app.frame()
+    assert marks.count == n and marks.anchor is None and marks.tip is None
+    inputs.press(Action.PAUSE)
+    for _ in range(8):
+        app.frame()
+    assert marks.count > n
+    row = marks.segments[:, n]
+    assert np.linalg.norm(row[:, :2] - row[:, 2:4], axis=1).max() < .05
+    inputs.press(Action.RESTART)
+    app.frame()
+    assert marks.count == 0

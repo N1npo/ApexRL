@@ -212,3 +212,10 @@ def test_off_and_finish_identical(scene, track, finish):
         if not finish and results[0][2][0]:
             return
     pytest.fail("expected crossing")
+
+
+def test_ground_at_edge_and_rail(scene):
+    from racing.render.ground import GRAVEL, ROAD, OBJECT, TURF
+
+    np.testing.assert_array_equal(scene.ground.sample(np.full(4, 30.), np.array([0., 6.6, 9., 11.8])),
+                                  [ROAD, GRAVEL, TURF, OBJECT])

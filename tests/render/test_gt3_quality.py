@@ -52,6 +52,7 @@ def centroid(surface):
 
 def body_only():
     sprite = gt3.GT3()
+    assert sprite.load()
     sprite.images = [BODY.premul_alpha()]
     return sprite
 

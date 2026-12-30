@@ -30,6 +30,7 @@ from .devices import Action, Command
 from .dashboard import Dashboard
 from .window import Window
 from .draw import TrackArt, draw_frame
+from .tyre_marks import TyreMarks
 from .hud import HudModel, TextCache, draw_hud, hud_model
 
 CAR = 0                                    # the car driven by the human
@@ -65,6 +66,7 @@ class ManualDriving:
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
         self.dcfg = drive_cfg if drive_cfg is not None else DriveConfig()
         self.session = session if session is not None else make_session(track, params, 0.0, 0.0, 0.0, 0.0)
+        self.tyre_marks = TyreMarks(params)
         self.art = TrackArt(track, self.rcfg)
         self.art.load_scenery(track_name, forest_preview)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
@@ -104,6 +106,10 @@ class ManualDriving:
         elif action in (Action.RECOVER, Action.RESTART):
             reset = recover if action == Action.RECOVER else restart
             self.session = reset(self.track, self.params, self.session, mask)
+            if action == Action.RECOVER:
+                self.tyre_marks.disconnect()
+            else:
+                self.tyre_marks.clear()
             self.brakes[CAR] = 0.0
             self.u = 0.0
             self.dashboard.reset(self.session, self.params, CAR)
@@ -153,6 +159,7 @@ class ManualDriving:
                 cmd.throttle, cmd.brake, self.delta, -car[st.GEAR] if self.gear_pending else 0.0,
             )
             self.session, _ = advance(self.track, self.params, self.session, controls, k)
+            self.tyre_marks.sample(self.session.state, self.session.time[CAR])
             self.brakes[CAR] = cmd.brake
             self.dashboard.sample(self.session, self.params, CAR, self.u, self.delta, cmd.throttle, cmd.brake)
             self.gear_pending = False
@@ -170,7 +177,7 @@ class ManualDriving:
         draw_frame(
             self.dashboard.world, self.art, self.session, self.camera, steer,
             params=self.params, gt3=self.gt3, brakes=self.brakes, smooth=True,
-            minimap=self.dashboard.layout is None,
+            minimap=self.dashboard.layout is None, tyre_marks=self.tyre_marks,
         )
         self.hud = hud_model(
             self.track, self.session, CAR, applied.u, applied.throttle, applied.brake,

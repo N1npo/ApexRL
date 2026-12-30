@@ -197,7 +197,7 @@ def _stroke(surface, color, points, width, normal):
     pygame.draw.aalines(surface, color, True, ribbon.tolist())
 
 
-def _smooth_track(surface, art, cam, chunks, marks):
+def _smooth_track(surface, art, cam, chunks, marks, tyre_marks):
     c = art.cfg
     co, si = math.cos(cam.phi), math.sin(cam.phi)
     rotation = np.array([[co, si], [si, -co]])
@@ -224,6 +224,7 @@ def _smooth_track(surface, art, cam, chunks, marks):
         outlines.append((poly, normal))
     if art.forest is not None and not covered:
         art.forest.draw(surface, cam)
+
     # Inset in screen pixels so the join stays fixed at every zoom. Paint
     # the edges over the AA tips, but keep the full start line on top.
     start = None
@@ -240,6 +241,7 @@ def _smooth_track(surface, art, cam, chunks, marks):
             points[0] += inset
             points[1] -= inset
             _stroke(surface, color, points, c.minisector_width_px, normal)
+
     for poly, normal in outlines:
         n = len(normal)
         for side in (poly[:n], poly[n:][::-1]):
@@ -247,10 +249,13 @@ def _smooth_track(surface, art, cam, chunks, marks):
     if start is not None:
         points, normal = start
         _stroke(surface, c.start_line, points, c.start_line_width_px, normal)
+    if tyre_marks is not None:
+        scene = art.circle or art.stadium or art.forest
+        tyre_marks.draw(surface, cam, c.wheel_width, scene.ground if scene else (surface, c.background))
 
 
 def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool = True,
-               *, smooth: bool = False) -> None:
+               *, smooth: bool = False, tyre_marks=None) -> None:
     """Draw asphalt, edge lines, start line and minisector marks.
 
     With ``clip`` only chunks and marks touching the view circle are drawn; the others
@@ -260,7 +265,7 @@ def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool =
     chunks = art.visible_chunks(cam) if clip else range(len(art.poly))
     marks = art.visible_marks(cam) if clip else range(art.marks.shape[0])
     if smooth:
-        _smooth_track(surface, art, cam, chunks, marks)
+        _smooth_track(surface, art, cam, chunks, marks, tyre_marks)
         return
     for i in chunks:
         pygame.draw.polygon(surface, c.asphalt, _screen(cam, art.poly[i]))
@@ -390,6 +395,7 @@ def draw_frame(
     params: CarParams | None = None,
     clip: bool = True,
     minimap: bool = True,
+    tyre_marks=None,
 ) -> None:
     """Paint one frame: background, track, cars (``steer`` (N,) rad turns the front wheels), minimap.
 
@@ -400,7 +406,7 @@ def draw_frame(
     p = params if params is not None else CarParams()
     if not (smooth and art.covers(camera)):
         surface.fill(art.cfg.background)
-    draw_track(surface, art, camera, clip=clip, smooth=smooth)
+    draw_track(surface, art, camera, clip=clip, smooth=smooth, tyre_marks=tyre_marks)
     length = art.cfg.body_length * camera.scale
     if not (gt3 and length >= art.cfg.min_car_px
             and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth)):

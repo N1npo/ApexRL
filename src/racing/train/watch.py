@@ -47,6 +47,8 @@ from racing.render.window import Window, set_app_icon, enter_fullscreen  # noqa:
 from racing.render.dashboard import Dashboard  # noqa: E402
 from racing.render.devices import KEY_ACTIONS, Action  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
+from racing.render.tyre_marks import TyreMarks  # noqa: E402
+from racing.render.slip import slip_intensity  # noqa: E402
 from racing.render.hud import HudModel, TextCache, draw_hud, fmt_lap, hud_model  # noqa: E402
 from racing.track import Track, wrap_angle  # noqa: E402
 from racing.train.pacing import FramePacer  # noqa: E402
@@ -94,6 +96,7 @@ class AgentViewer:
         # Dashboard only. Advance in simulation time, independent of presentation FPS.
         self._input_gain = -np.expm1(-self.T / np.array([0.100, 0.060, 0.060]))
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
+        self.tyre_marks = TyreMarks(params)
         self.art = TrackArt(track, self.rcfg)
         self.art.load_scenery(track_name, forest_preview)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
@@ -132,6 +135,9 @@ class AgentViewer:
         """Standing start on the start line; the session keeps the last and the best lap."""
         mask = np.ones(1, dtype=bool)
         self.obs = self.core.reset_cars(mask, 0.0, 0.0, 0.0, 0.0)
+        self.tyre_marks.clear()
+        self._mark_time = self.core.session.time[CAR]
+        self._prev_slip = self._slip = np.zeros(4)
         self.dashboard.reset(self.core.session, self.params, CAR)
         if self.audio is not None:
             self.audio.reset()
@@ -145,8 +151,13 @@ class AgentViewer:
     def _tick(self) -> None:
         self.prev = self.core.session.state.copy()
         self._prev_inputs = self._inputs
+        # Commit the pose we are leaving, even when several ticks share a frame.
+        self._mark_time = self.core.session.time[CAR]
+        self._prev_slip = self._slip
+        self.tyre_marks.sample(self.prev, self._mark_time, self._prev_slip)
         a = np.asarray(self.policy(self.obs[0:1]), dtype=np.float64).reshape(1, ACTION_DIM)
         self.obs, _, _, _, info = self.core.step(a, autoreset=False)
+        self._slip = slip_intensity(self.core.session.state[CAR], self.params)
         self.ticks += 1
         u = self.core.u[CAR]
         applied = np.array([u, *self.core.pedals[CAR]])
@@ -280,13 +291,18 @@ class AgentViewer:
             self.fps += a * (1.0 / wall_dt - self.fps)
 
         self.draw_state = self._interpolated()
+        if not self.paused:
+            alpha = self._display_alpha
+            time_now = self._mark_time + alpha * (self.core.session.time[CAR] - self._mark_time)
+            strength = self._prev_slip + alpha * (self._slip - self._prev_slip)
+            self.tyre_marks.preview(self.draw_state, time_now, strength)
         session = replace(self.core.session, state=self.draw_state)
         self.camera = follow(self.camera, self.draw_state[CAR], self.rcfg, wall_dt)
         steer = np.array([self.core.u[CAR] * self.params.delta_max])
         draw_frame(
             self.dashboard.world, self.art, session, self.camera, steer,
             params=self.params, gt3=self.gt3, brakes=self.core.pedals[:, 1], smooth=True,
-            minimap=self.dashboard.layout is None,
+            minimap=self.dashboard.layout is None, tyre_marks=self.tyre_marks,
         )
         hud = hud_model(
             self.track, self.core.session, CAR, float(self.core.u[CAR]), float(self.core.pedals[CAR, 0]),

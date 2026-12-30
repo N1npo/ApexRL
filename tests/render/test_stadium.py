@@ -216,3 +216,16 @@ def test_identical_replays(track, scene, fraction, side):
         if not side and results[0][-1]["lap_valid"][0]:
             return
     pytest.fail("Expected off-track event or timed lap")
+
+
+def test_materials_at_runoffs_and_pit(scene, track):
+    from racing.render.ground import GRAVEL, ROAD, OBJECT, TURF
+
+    bends = np.flatnonzero(track.kappa > 0)
+    turns = np.split(bends, np.flatnonzero(np.diff(bends) > 1)+1)
+    centers = [track.s[turn[len(turn)//2]] for turn in turns]
+    x, y, _ = pose_at(track, np.array(centers), -13, 0)
+    np.testing.assert_array_equal(scene.ground.sample(x, y), [ROAD, GRAVEL])
+    np.testing.assert_array_equal(scene.ground.sample(np.array([20, 20, 20, 20]),
+                                                     np.array([8.4, 11., 25., -9.])),
+                                  [OBJECT, ROAD, OBJECT, TURF])

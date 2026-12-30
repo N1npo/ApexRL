@@ -7,6 +7,7 @@ import pygame
 
 from racing.track import pose_at
 from .projection import BakedScene
+from .ground import Ground, ROAD, OBJECT, GRAVEL
 
 PPM = 12
 GRASS = (97, 137, 71)
@@ -40,21 +41,26 @@ class Circuit:
                 or max(self.wl.max(), self.wr.max()) > 8):
             raise ValueError("Unsupported Stadium layout")
         self.image = pygame.Surface((self.width*PPM, self.height*PPM), pygame.SRCALPHA)
+        self.ground = Ground(self, PPM)
 
     def point(self, x, y):
         return round((x-self.left)*PPM), round((self.top-y)*PPM)
 
-    def box(self, color, x, y, w, h, radius=0):
+    def box(self, color, x, y, w, h, radius=0, *, material=None):
         rect = pygame.Rect(self.point(x, y+h), (round(w*PPM), round(h*PPM)))
         pygame.draw.rect(self.image, color, rect, border_radius=round(radius*PPM))
+        if material is not None:
+            self.ground.box(rect, material)
 
-    def ribbon(self, s, a, b, color):
+    def ribbon(self, s, a, b, color, material=None):
         x, y, angle = pose_at(self.track, s, 0, 0)
         origin = np.column_stack((x-self.left, self.top-y))
         normal = np.column_stack((-np.sin(angle), -np.cos(angle)))
         sides = [origin + normal*np.asarray(d).reshape(-1, 1) for d in (a, b)]
         points = np.vstack((sides[0], sides[1][::-1]))
         pygame.draw.polygon(self.image, color, np.rint(points*PPM).tolist())
+        if material is not None:
+            self.ground.polygon(points*PPM, material)
 
     def terrain(self):
         self.image.fill(GRASS)
@@ -73,7 +79,8 @@ class Circuit:
             d = -self.wr[section]-2
             w = width[section]
             part = s[section]
-            self.ribbon(part, d-w, d, (111, 115, 118) if i == 0 else (215, 198, 165))
+            self.ribbon(part, d-w, d, (111, 115, 118) if i == 0 else (215, 198, 165),
+                        ROAD if i == 0 else GRAVEL)
             if i == 0:
                 for offset, color in ((.57, INK), (.69, RED), (.81, INK)):
                     self.ribbon(part, d-w*offset, d-w*(offset+.095), color)
@@ -92,11 +99,12 @@ class Circuit:
         barrier = -self.wr-6-outer
         for offset, width, color in ((-5, 3.6, (135, 137, 132)), (-1, 1.1, SHADOW),
                                      (-.35, .6, INK), (0, .23, WHITE), (.35, .12, STEEL)):
-            self.ribbon(s, barrier+offset, barrier+offset+width, color)
+            self.ribbon(s, barrier+offset, barrier+offset+width, color,
+                        ROAD if offset == -5 else OBJECT)
         px, py, _ = pose_at(self.track, s[::8], barrier[::8]-.51, 0)
         for x, y in zip(px, py):
             pygame.draw.circle(self.image, STEEL, self.point(x, y), 2)
-        self.ribbon(s, -self.wr-2, self.wl+2, (66, 104, 78))
+        self.ribbon(s, -self.wr-2, self.wl+2, (66, 104, 78), ROAD)
         self.ribbon(s, -self.wr-.42, self.wl+.42, (122, 125, 123))
         self.ribbon(s, -self.wr, self.wl, (75, 77, 81))
         for start, end in self.turns:
@@ -108,7 +116,7 @@ class Circuit:
                     self.ribbon(part, side*(edge+.05), side*(edge+1.35), RED if i%2 else WHITE)
                     self.ribbon(part, side*(edge+1.35), side*(edge+1.52), INK)
         for x in range(-84, 84, 24):
-            self.box(INK, x, -12.8, 18, .8)
+            self.box(INK, x, -12.8, 18, .8, material=OBJECT)
             self.box(RED, x, -12.8, 4, .8)
 
     def label(self, text, x, y, width, height, color=WHITE):
@@ -120,7 +128,7 @@ class Circuit:
 
     def vehicle(self, x, y, color, length=4.5):
         self.box(SHADOW, x+.28, y-.3, length, 2, .4)
-        self.box(INK, x, y, length, 2, .35)
+        self.box(INK, x, y, length, 2, .35, material=OBJECT)
         self.box(color, x+.08, y+.08, length-.16, 1.84, .32)
         self.box((32, 46, 57), x+.7, y+.14, length-1.9, 1.72, .35)
         self.box(color, x+1.25, y+.24, length-3.1, 1.52, .23)
@@ -137,9 +145,9 @@ class Circuit:
     def pit(self):
         # The wall stays continuous. No entrance, exit or change to track edges.
         near = self.wl[0]+2
-        self.box((140, 144, 144), -94, near, 188, 39, 3)
+        self.box((140, 144, 144), -94, near, 188, 39, 3, material=ROAD)
         self.box((89, 94, 100), -93, near, 186, 8, 1)
-        self.box(INK, -94, near, 188, .85)
+        self.box(INK, -94, near, 188, .85, material=OBJECT)
         self.box(WHITE, -94, near, 188, .32)
         for d in (1.45, 6):
             self.box(WHITE, -91, near+d, 182, .13)
@@ -153,12 +161,12 @@ class Circuit:
         for x in (-85, -27, 31):
             y = near+13
             self.box((76, 80, 85), x+2, y-2, 54, 14)
-            self.box(INK, x, y, 54, 14)
+            self.box(INK, x, y, 54, 14, material=OBJECT)
             self.box((208, 215, 215), x+.25, y+.25, 53.5, 13.5)
             self.box(RED, x, y, 54, .7)
             for j in range(9):
                 u = x+j*6
-                self.box(INK, u+.4, y-.7, 5.2, .65)
+                self.box(INK, u+.4, y-.7, 5.2, .65, material=OBJECT)
                 self.box(STEEL, u, y+.7, .14, 13)
                 self.box((91, 109, 124), u+.5, y+10, 5, 2)
                 self.box((166, 190, 201), u+.5, y+11.5, 5, .3)
@@ -178,7 +186,7 @@ class Circuit:
                         pygame.draw.circle(self.image, STEEL, self.point(u+dx, y+5.5), 5)
         for x in (-57, -9, 27):
             self.box(SHADOW, x+1, near+32, 11, 5)
-            self.box(WHITE, x, near+33, 11, 5)
+            self.box(WHITE, x, near+33, 11, 5, material=OBJECT)
             self.box((192, 201, 202), x, near+33, 11, 2.4)
             self.box(RED, x, near+33, .6, 5)
         for x, color in ((-76, RED), (-69, WHITE), (-34, (51, 93, 154)), (8, INK), (15, WHITE)):
@@ -197,7 +205,7 @@ class Circuit:
 
     def stand(self):
         self.box(SHADOW, -68, -42, 144, 22)
-        self.box(INK, -72, -39, 144, 21)
+        self.box(INK, -72, -39, 144, 21, material=OBJECT)
         crowd = [WHITE, RED, INK, (58, 112, 158), (235, 169, 71), (176, 179, 175)]
         for j in range(12):
             x = -72+j*12
@@ -229,7 +237,7 @@ class Circuit:
                 a, b = self.point(x, y), self.point(x+3, y-2)
                 pygame.draw.line(self.image, SHADOW, a, b, 5)
                 for u, v, color in ((x+3, y-2, SHADOW), (x, y, INK)):
-                    self.box(color, u-2, v-.65, 4, 1.3)
+                    self.box(color, u-2, v-.65, 4, 1.3, material=OBJECT)
                 for j in range(8):
                     self.box(WHITE, x-1.85+j*.48, y-.44, .36, .86)
         # Shared fine grain for all levels, in strips to bound temporary memory.
