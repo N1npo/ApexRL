@@ -22,8 +22,8 @@ RUN = ROOT / "runs" / "mirror-scratch-05"
 
 
 class Replay:
-    def __init__(self):
-        data = np.loadtxt(TRACE, delimiter=",")
+    def __init__(self, trace=TRACE):
+        data = np.loadtxt(trace, delimiter=",")
         self.commands = {int(ms): Command(*axes) for ms, *axes in data}
         self.ms = 0
 
@@ -37,8 +37,10 @@ class Replay:
         return result
 
 
-def record(compare=False):
-    track, p = technical(), CarParams()
+def record(compare=False, *, track=None, trace=TRACE):
+    if track is None:
+        track = technical()
+    p = CarParams()
     profile = safe_speed_profile(track, p, a_ref=9.5)
     session = make_session(track, p, 0., 0., 0., 0.)
     rate = DriveConfig().steer_rate
@@ -77,7 +79,7 @@ def record(compare=False):
                     return
         elif session.progress[0] >= track.L+5 and ms >= 60000:
             print(ms, session.progress[0])
-            np.savetxt(TRACE, rows, fmt="%d,%.7f,%.7f,%.7f", header="ms,throttle,brake,steer")
+            np.savetxt(trace, rows, fmt="%d,%.7f,%.7f,%.7f", header="ms,throttle,brake,steer")
             return
     raise RuntimeError(session.progress)
 

@@ -427,3 +427,60 @@ def test_audio_follows_applied_drive_only(track):
     pairs[0][1].cmd = Command(0, 1, 0)
     app.frame()
     assert app.audio.snapshot == last
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_marks_recovery(track, reverse):
+    inputs = Script(throttle=1.)
+    app = _app(track, inputs)
+    if reverse:
+        inputs.press(Action.GEAR)
+    app.run(8)
+    marks = app.tyre_marks
+    n, now = marks.count, marks.now
+    assert n > 0 and not marks.segments[:2, :n, 4].any()
+    assert marks.segments[2:, :n, 4].all()
+    assert (app.session.state[0, st.VX] < 0) == reverse
+    inputs.press(Action.PAUSE)
+    app.frame()
+    assert (marks.count, marks.now) == (n, now)
+    inputs.press(Action.RECOVER)
+    app.frame()
+    assert marks.count == n and marks.anchor is None and marks.tip is None
+    inputs.press(Action.PAUSE)
+    for _ in range(8):
+        app.frame()
+    assert marks.count > n
+    row = marks.segments[:, n]
+    assert np.linalg.norm(row[:, :2] - row[:, 2:4], axis=1).max() < .05
+    inputs.press(Action.RESTART)
+    app.frame()
+    assert marks.count == 0
+
+
+def test_light_command(track):
+    from racing.render.devices import InputDevices
+    inputs = InputDevices(DCFG, use_pad=False)
+    down = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h)
+    up = pygame.event.Event(pygame.KEYUP, key=pygame.K_h)
+    assert inputs.handle([down, down, up, down]) == [Action.LIGHTS, Action.LIGHTS]
+    app = _app(track, Script())
+    assert not app.headlights
+    for action in (Action.LIGHTS, Action.VIEW, Action.RESTART):
+        app._apply(action)
+    assert app.headlights and not app.night and not app.gt3
+
+
+def test_time_override(tmp_path, monkeypatch):
+    from racing import preferences
+    from racing.render.__main__ import parse_args
+    from racing.train import watch
+
+    monkeypatch.setattr(preferences, "location", lambda: tmp_path / "prefs.json")
+    preferences.save({"time_of_day": "night"})
+    for parser, args in ((parse_args, []), (watch.parse_args, ["example"])):
+        assert parser(args).time_of_day == "night"
+        assert parser(args + ["--time-of-day", "day"]).time_of_day == "day"
+        with pytest.raises(SystemExit):
+            parser(args + ["--time-of-day", "dusk"])
+    assert preferences.read()["time_of_day"] == "night"

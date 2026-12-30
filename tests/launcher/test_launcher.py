@@ -325,3 +325,28 @@ def test_engine_settings(ui, monkeypatch):
     preferences.save(dict(engine_enabled=1, engine_volume=-1))
     assert preferences.read()["engine_enabled"] is True
     assert preferences.read()["engine_volume"] == 50
+
+
+def test_time_of_day(ui, monkeypatch):
+    from types import SimpleNamespace
+    from racing.render import __main__ as manual
+
+    assert ui.form["time_of_day"] == "day"
+    preferences.save({"time_of_day": "fog"})
+    assert preferences.read()["time_of_day"] == "day"
+    launches = []
+
+    def record(screen, args, *rest):
+        launches.append(args.time_of_day)
+
+    monkeypatch.setattr(manual, "drive", record)
+    ui.navigate("drive")
+    ui.pick("time_of_day", "night")
+    ui.launch()
+    ui.navigate("demo")
+    assert preferences.read()["time_of_day"] == ui.form["time_of_day"] == "night"
+    ui.pick("time_of_day", "day")
+    ui.session((SimpleNamespace(watch=record), SimpleNamespace(), None))
+    assert launches == ["night", "day"]
+    assert preferences.read()["time_of_day"] == "day"
+    assert preferences.read()["future"] == {"sound": 1}

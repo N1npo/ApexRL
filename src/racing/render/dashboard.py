@@ -1,6 +1,7 @@
 """Shared race instruments. Only interactive clients own dashboard state."""
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from math import hypot
 
 import pygame
@@ -9,6 +10,34 @@ from racing.physics import state as st
 from racing.render.camera import Camera
 from racing.render.draw import slip_ratio
 from racing.render.hud import HudModel
+
+
+@lru_cache(maxsize=32)
+def _headlight_icon(r: int, enabled: bool) -> pygame.Surface:
+    """Premultiplied low-beam symbol, rasterized only when size or state changes."""
+    scale = 8
+    w, h = 4*r, 3*r
+    image = pygame.Surface((w*scale, h*scale), pygame.SRCALPHA)
+    color = (96, 245, 164) if enabled else (127, 136, 146)
+    unit = r*scale
+    stroke = max(10, round(.25*unit))
+
+    # A straight lens and a semicircular reflector share the same tangents.
+    box = pygame.Rect(2*unit, round(.27*unit), 2*unit, round(2.2*unit))
+    for rect, ink in ((box, color), (box.inflate(-2*stroke, -2*stroke), (0, 0, 0, 0))):
+        radius = rect.h//2
+        pygame.draw.rect(image, ink, rect, border_top_right_radius=radius,
+                         border_bottom_right_radius=radius)
+
+    # Round caps keep all three slanted rays equally long at small sizes.
+    for i in range(3):
+        y = box.top + stroke//2 + i*(box.h-stroke)//2
+        start = (stroke//2, y + round(.46*unit))
+        end = (round(1.55*unit), y)
+        pygame.draw.line(image, color, start, end, stroke)
+        for point in (start, end):
+            pygame.draw.circle(image, color, point, stroke//2)
+    return pygame.transform.smoothscale(image, (w, h))
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +98,18 @@ class Dashboard:
         w, h, inset = self._viewport()
         return replace(camera, W=w, H=h, vertical_inset=inset, scale=camera.scale * h / camera.H)
 
+    def draw_headlights(self, enabled):
+        if self.layout:
+            slot = self.chrome.indicator_strip(self.surface, count=1)
+            r = max(4, min(round(slot.h * .24), slot.w // 4))
+            x, y = slot.center
+        else:
+            r = max(4, min(round(8*self.ui_scale), self.size[0]//40))
+            x, y = self.size[0]-3*r, self.size[1]-2*r
+            pygame.draw.rect(self.surface, (14, 15, 17), (x-3*r, y-2*r, 6*r, 4*r), border_radius=r)
+        icon = _headlight_icon(r, enabled)
+        self.surface.blit(icon, icon.get_rect(center=(x, y)), special_flags=pygame.BLEND_PREMULTIPLIED)
+
     def _viewport(self):
         w, h = self.layout.world.size if self.layout else self.world.get_size()
         # Reserve at least 90 px for overlays plus a pixel for camera rounding.
@@ -101,12 +142,13 @@ class Dashboard:
                 self.telemetry.reset()
         self.sample(session, params, car, 0, 0, 0, 0)
 
-    def draw(self, art, state, hud: HudModel, *, inputs=None, tyre_delta=None, alpha=1.0,
+    def draw(self, art, state, hud: HudModel, *, headlights=False, inputs=None, tyre_delta=None, alpha=1.0,
              telemetry_offset=0.0, **viewer):
         from .draw import draw_dashboard_map
 
         panel = self.layout
         self.chrome.draw(self.surface, hud, self.track_name, with_exit=self.with_exit, **viewer)
+        self.draw_headlights(headlights)
         draw_dashboard_map(self.surface, panel.track, art, state)
         r = self.readings
         self.instruments.draw_tyres(self.surface, panel.tyres, r.slip, r.delta if tyre_delta is None else tyre_delta)

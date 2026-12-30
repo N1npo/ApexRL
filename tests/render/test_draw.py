@@ -264,3 +264,40 @@ def test_gt3_missing_asset_warns_once_and_draws_scheme(monkeypatch):
             draw_frame(surf, art, sess, cam, gt3=True)
             assert np.array_equal(frame_array(surf), expected)
     assert len(warnings) == 1
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("angle", [0., .8])
+def test_marks_above_edges_and_timing_lines(index, angle):
+    from racing.render.draw import draw_track
+    from racing.render.tyre_marks import TyreMarks
+
+    art = TrackArt(stadium(), CFG)
+    a, b = art.marks[index]
+    mid = (a + b) / 2
+    cam = Camera(*mid, angle, 15, 400, 400)
+    surface = pygame.Surface((400, 400))
+    draw_track(surface, art, cam, smooth=True)
+    before = frame_array(surface)
+    marks = TyreMarks(P)
+    marks.count = marks.head = 1
+    marks.times[0] = 0
+    marks.segments[:, 0] = 0
+    normal = np.array([a[1]-b[1], b[0]-a[0]])
+    offset = normal * .12
+    marks.segments[0, 0] = [*(2*a-mid+offset), *(2*b-mid+offset), 1]
+    marks.segments[1, 0] = [*(mid-normal), *(mid+normal), 1]
+    draw_track(surface, art, cam, smooth=True, tyre_marks=marks)
+    after = frame_array(surface)
+    # Rubber darkens even the brightest pixel at the timing-line crossing.
+    center = np.s_[199:201, 199:201, 0]
+    assert before[center].max() >= (110 if index else 240)
+    assert after[center].max() < before[center].max() * .65
+    edge = _mask(before, CFG.edge)
+    assert edge.any() and after[edge].min() < 140
+    for end in (a, b):
+        u, v = map(round, world_to_screen(cam, *(end + offset)))
+        region = np.s_[v-4:v+4, u-4:u+4]
+        assert (edge[region] & (after[region][:, :, 0] < 140)).any()
+    x, y = world_to_screen(cam, *(mid + normal * .2))
+    assert _rgb(surface, x, y)[0] < CFG.asphalt[0]

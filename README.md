@@ -1,6 +1,6 @@
 # <img src="src/racing/render/assets/apexrl.png" width="40" height="40" align="absmiddle" alt=""> ApexRL
 
-[![Version](https://img.shields.io/badge/version-0.3.0-blue)](https://github.com/N1npo/ApexRL/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0-blue)](https://github.com/N1npo/ApexRL/releases) [![pytest (master)](https://github.com/N1npo/ApexRL/actions/workflows/pytest.yml/badge.svg?branch=master)](https://github.com/N1npo/ApexRL/actions/workflows/pytest.yml)
 
 ![ApexRL: гоночный автомобиль на лесной трассе с визуализацией лучей и траекторий агента](docs/design/apexrl-banner.png)
 
@@ -12,6 +12,17 @@
 - **Трасса и сессия:** геометрия трассы, определение положения машины на трассе, хронометраж кругов и минисекторов.
 - **Ручная езда:** визуализация, приборная панель и телеметрия, управление с клавиатуры или геймпада.
 - **RL-обучение:** Gymnasium-среда и PPO (Stable-Baselines3); агент учится управлять рулём, газом и тормозом на параллельных симуляциях.
+
+## Stadium
+
+В ручном заезде и демо агента Stadium показывает автодром с боксами и трибунами. На первом развороте ориентиром служит асфальтовая зона с красно-графитовыми полосами, на втором — светлый гравий. Белые линии по-прежнему задают границы трассы. Пит-лейн и зоны вылета декоративные, выезд за кромку засчитывается как прежде.
+
+```powershell
+.\.venv\Scripts\python.exe -m racing.render --track stadium
+.\.venv\Scripts\python.exe -m racing.train.watch runs\stadium-gain --checkpoint best
+```
+
+Для второй команды нужен локальный запуск обучения на Stadium. Вместо `runs\stadium-gain` можно подставить его каталог. [Обзор трассы и замеры](docs/design/stadium-verification.md).
 
 ## Звук двигателя
 
@@ -59,6 +70,17 @@ python -m racing.render
 
 По умолчанию открывается трасса Technical.
 
+### Ночной заезд
+
+Перед ручным заездом или демо выберите «День» или «Ночь». Лаунчер запоминает выбор для обоих режимов. Изначально выбран день. Клавиша **H** переключает фары и габариты до выхода из заезда. Ночью они включены при старте, днём выключены. В режиме диагностики фары тоже освещают дорогу.
+
+Для одного запуска укажите `--time-of-day night` или `--time-of-day day`.
+
+```powershell
+.\.venv\Scripts\python.exe -m racing.render --track technical --time-of-day night
+.\.venv\Scripts\python.exe -m racing.train.watch runs\stadium-gain --checkpoint best --time-of-day night
+```
+
 ### Управление
 
 | Действие | Клавиатура | Геймпад (Xbox) |
@@ -72,6 +94,8 @@ python -m racing.render
 | Пауза | <kbd>P</kbd> / <kbd>Esc</kbd> | Start |
 
 [Все команды управления и настройки](docs/manual-driving.md).
+
+В ручной езде и демо агента на Technical, Stadium и Circle каждое колесо оставляет след при пробуксовке, блокировке или заносе. На асфальте видна тёмная резина, на траве — землистый след, на гравии — светло-коричневая полоса. Через 90 секунд симуляции следы начинают светлеть и к 120-й секунде исчезают. Пауза останавливает отсчёт. Восстановление машины прерывает линии и сохраняет старые следы. Рестарт и новый эпизод демо очищают их.
 
 Для обучения агента дополнительно установите зависимости RL:
 

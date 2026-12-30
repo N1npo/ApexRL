@@ -30,6 +30,7 @@ from .devices import Action, Command
 from .dashboard import Dashboard
 from .window import Window
 from .draw import TrackArt, draw_frame
+from .tyre_marks import TyreMarks
 from .hud import HudModel, TextCache, draw_hud, hud_model
 
 CAR = 0                                    # the car driven by the human
@@ -60,15 +61,15 @@ class ManualDriving:
         assist: bool = True,
         track_name: str = "TRACK",
         forest_preview: bool = False,
+        night: bool = False,
     ) -> None:
         self.track, self.params, self.surface, self.inputs = track, params, surface, inputs
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
         self.dcfg = drive_cfg if drive_cfg is not None else DriveConfig()
         self.session = session if session is not None else make_session(track, params, 0.0, 0.0, 0.0, 0.0)
+        self.tyre_marks = TyreMarks(params)
         self.art = TrackArt(track, self.rcfg)
-        if forest_preview:
-            from racing.render.forest import load_forest
-            self.art.forest = load_forest(track, track_name)
+        self.art.load_scenery(track_name, forest_preview)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
         self.dashboard = Dashboard(surface, ui_scale, track_name)
         self.window = Window()
@@ -84,6 +85,7 @@ class ManualDriving:
         self.ui_scale = ui_scale
         self.assist = assist
         self.gt3 = True
+        self.night = self.headlights = night
         self.brakes = np.zeros(self.session.n)
         self.paused = False
         self.gear_pending = False
@@ -106,6 +108,10 @@ class ManualDriving:
         elif action in (Action.RECOVER, Action.RESTART):
             reset = recover if action == Action.RECOVER else restart
             self.session = reset(self.track, self.params, self.session, mask)
+            if action == Action.RECOVER:
+                self.tyre_marks.disconnect()
+            else:
+                self.tyre_marks.clear()
             self.brakes[CAR] = 0.0
             self.u = 0.0
             self.dashboard.reset(self.session, self.params, CAR)
@@ -119,6 +125,8 @@ class ManualDriving:
             self.camera = zoom(self.camera, +1, self.rcfg)
         elif action == Action.ZOOM_OUT:
             self.camera = zoom(self.camera, -1, self.rcfg)
+        elif action == Action.LIGHTS:
+            self.headlights = not self.headlights
         elif action == Action.VIEW:
             self.gt3 = not self.gt3
         elif action == Action.CAMERA:
@@ -155,6 +163,7 @@ class ManualDriving:
                 cmd.throttle, cmd.brake, self.delta, -car[st.GEAR] if self.gear_pending else 0.0,
             )
             self.session, _ = advance(self.track, self.params, self.session, controls, k)
+            self.tyre_marks.sample(self.session.state, self.session.time[CAR])
             self.brakes[CAR] = cmd.brake
             self.dashboard.sample(self.session, self.params, CAR, self.u, self.delta, cmd.throttle, cmd.brake)
             self.gear_pending = False
@@ -172,7 +181,8 @@ class ManualDriving:
         draw_frame(
             self.dashboard.world, self.art, self.session, self.camera, steer,
             params=self.params, gt3=self.gt3, brakes=self.brakes, smooth=True,
-            minimap=self.dashboard.layout is None,
+            minimap=self.dashboard.layout is None, tyre_marks=self.tyre_marks,
+            night=self.night, headlights=self.headlights,
         )
         self.hud = hud_model(
             self.track, self.session, CAR, applied.u, applied.throttle, applied.brake,
@@ -180,8 +190,9 @@ class ManualDriving:
         )
         if self.dashboard.layout is None:
             draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
+            self.dashboard.draw_headlights(self.headlights)
         else:
-            self.dashboard.draw(self.art, self.session.state, self.hud)
+            self.dashboard.draw(self.art, self.session.state, self.hud, headlights=self.headlights)
         if self.audio is not None:
             self.audio.update(self.surface, self.paused, self.session.state[CAR],
                               cmd.throttle, cmd.brake, dt_sim)

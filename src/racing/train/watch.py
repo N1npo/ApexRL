@@ -47,6 +47,8 @@ from racing.render.window import Window, set_app_icon, enter_fullscreen  # noqa:
 from racing.render.dashboard import Dashboard  # noqa: E402
 from racing.render.devices import KEY_ACTIONS, Action  # noqa: E402
 from racing.render.draw import TrackArt, draw_frame  # noqa: E402
+from racing.render.tyre_marks import TyreMarks  # noqa: E402
+from racing.render.slip import slip_intensity  # noqa: E402
 from racing.render.hud import HudModel, TextCache, draw_hud, fmt_lap, hud_model  # noqa: E402
 from racing.track import Track, wrap_angle  # noqa: E402
 from racing.train.pacing import FramePacer  # noqa: E402
@@ -54,7 +56,8 @@ from racing.train.pacing import FramePacer  # noqa: E402
 CAR = 0
 MAX_TICKS_PER_FRAME = 20
 END_PAUSE = 2.0                           # s of wall time between the end of an episode and the restart
-_ALLOWED = {Action.FULLSCREEN, Action.RESTART, Action.PAUSE, Action.ZOOM_IN, Action.ZOOM_OUT, Action.CAMERA, Action.VIEW}
+_ALLOWED = {Action.FULLSCREEN, Action.RESTART, Action.PAUSE, Action.ZOOM_IN, Action.ZOOM_OUT, Action.CAMERA,
+            Action.VIEW, Action.LIGHTS}
 _EPS = 1e-9
 _END_TEXT = {"off": "OFF TRACK", "spin": "SPIN", "stop": "STOPPED"}
 _FPS_TAU = DriveConfig().fps_tau
@@ -82,6 +85,7 @@ class AgentViewer:
         run_name: str = "",
         track_name: str = "TRACK",
         forest_preview: bool = False,
+        night: bool = False,
         checkpoint: str = "",
         reference: float | None = None,
         fps: float = 60.0,
@@ -94,11 +98,11 @@ class AgentViewer:
         # Dashboard only. Advance in simulation time, independent of presentation FPS.
         self._input_gain = -np.expm1(-self.T / np.array([0.100, 0.060, 0.060]))
         self.rcfg = render_cfg if render_cfg is not None else RenderConfig()
+        self.tyre_marks = TyreMarks(params)
         self.art = TrackArt(track, self.rcfg)
-        if forest_preview:
-            from racing.render.forest import load_forest
-            self.art.forest = load_forest(track, track_name)
+        self.art.load_scenery(track_name, forest_preview)
         self.text_cache = TextCache(self.rcfg.hud_cache_size)
+        self._h_down = False
         self.events = events if events is not None else pygame.event.get
         self.wall_clock, self.present, self.limit = wall_clock, present, limit
         self.speed, self.end_pause, self.ui_scale = float(speed), float(end_pause), ui_scale
@@ -106,6 +110,7 @@ class AgentViewer:
         self.rt = RtMeter(DriveConfig().rt_window)
         self.fps = float(fps)
         self.gt3 = True
+        self.night = self.headlights = night
         self.paused = False
         self.acc = 0.0                    # s of simulation not yet stepped
         self.ticks = 0                    # agent steps since the viewer started
@@ -134,6 +139,9 @@ class AgentViewer:
         """Standing start on the start line; the session keeps the last and the best lap."""
         mask = np.ones(1, dtype=bool)
         self.obs = self.core.reset_cars(mask, 0.0, 0.0, 0.0, 0.0)
+        self.tyre_marks.clear()
+        self._mark_time = self.core.session.time[CAR]
+        self._prev_slip = self._slip = np.zeros(4)
         self.dashboard.reset(self.core.session, self.params, CAR)
         if self.audio is not None:
             self.audio.reset()
@@ -147,8 +155,13 @@ class AgentViewer:
     def _tick(self) -> None:
         self.prev = self.core.session.state.copy()
         self._prev_inputs = self._inputs
+        # Commit the pose we are leaving, even when several ticks share a frame.
+        self._mark_time = self.core.session.time[CAR]
+        self._prev_slip = self._slip
+        self.tyre_marks.sample(self.prev, self._mark_time, self._prev_slip)
         a = np.asarray(self.policy(self.obs[0:1]), dtype=np.float64).reshape(1, ACTION_DIM)
         self.obs, _, _, _, info = self.core.step(a, autoreset=False)
+        self._slip = slip_intensity(self.core.session.state[CAR], self.params)
         self.ticks += 1
         u = self.core.u[CAR]
         applied = np.array([u, *self.core.pedals[CAR]])
@@ -175,6 +188,8 @@ class AgentViewer:
             self.camera = zoom(self.camera, +1, self.rcfg)
         elif action == Action.ZOOM_OUT:
             self.camera = zoom(self.camera, -1, self.rcfg)
+        elif action == Action.LIGHTS:
+            self.headlights = not self.headlights
         elif action == Action.VIEW:
             self.gt3 = not self.gt3
         elif action == Action.CAMERA:
@@ -186,7 +201,13 @@ class AgentViewer:
         for ev in self.events():
             if ev.type == pygame.QUIT:
                 out.append(Action.QUIT)
+            elif ev.type == pygame.WINDOWFOCUSLOST or (ev.type == pygame.KEYUP and ev.key == pygame.K_h):
+                self._h_down = False
             elif ev.type == pygame.KEYDOWN:
+                if ev.key == pygame.K_h:
+                    if self._h_down:
+                        continue
+                    self._h_down = True
                 if ev.key == pygame.K_q and getattr(ev, "mod", 0) & pygame.KMOD_CTRL:
                     out.append(Action.QUIT)
                 elif KEY_ACTIONS.get(ev.key) in _ALLOWED:
@@ -282,13 +303,19 @@ class AgentViewer:
             self.fps += a * (1.0 / wall_dt - self.fps)
 
         self.draw_state = self._interpolated()
+        if not self.paused:
+            alpha = self._display_alpha
+            time_now = self._mark_time + alpha * (self.core.session.time[CAR] - self._mark_time)
+            strength = self._prev_slip + alpha * (self._slip - self._prev_slip)
+            self.tyre_marks.preview(self.draw_state, time_now, strength)
         session = replace(self.core.session, state=self.draw_state)
         self.camera = follow(self.camera, self.draw_state[CAR], self.rcfg, wall_dt)
         steer = np.array([self.core.u[CAR] * self.params.delta_max])
         draw_frame(
             self.dashboard.world, self.art, session, self.camera, steer,
             params=self.params, gt3=self.gt3, brakes=self.core.pedals[:, 1], smooth=True,
-            minimap=self.dashboard.layout is None,
+            minimap=self.dashboard.layout is None, tyre_marks=self.tyre_marks,
+            night=self.night, headlights=self.headlights,
         )
         hud = hud_model(
             self.track, self.core.session, CAR, float(self.core.u[CAR]), float(self.core.pedals[CAR, 0]),
@@ -297,11 +324,12 @@ class AgentViewer:
         self.hud = replace(hud, assist="AGENT")
         if self.dashboard.layout is None:
             draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
+            self.dashboard.draw_headlights(self.headlights)
             self._draw_overlay()
         else:
             inputs = self._prev_inputs + self._display_alpha * (self._inputs - self._prev_inputs)
             self.dashboard.draw(
-                self.art, self.draw_state, self.hud, run_name=self.run_name, checkpoint=self.checkpoint,
+                self.art, self.draw_state, self.hud, headlights=self.headlights, run_name=self.run_name, checkpoint=self.checkpoint,
                 alpha=self._display_alpha,
                 telemetry_offset=self.acc,
                 inputs=inputs, tyre_delta=inputs[0] * self.params.delta_max,
@@ -361,12 +389,16 @@ def _size(text: str) -> tuple[int, int]:
 
 
 def parse_args(argv=None) -> argparse.Namespace:
+    from racing import preferences
+
     d = DriveConfig()
     ap = argparse.ArgumentParser(prog="python -m racing.train.watch", description="Watch a trained policy drive.")
     ap.add_argument("run", type=Path, help="run folder, e.g. runs\\tech-s0")
     ap.add_argument("--checkpoint", default="best", help="best | furthest | final | interrupted | a .zip file")
     ap.add_argument("--speed", type=float, default=1.0, help="simulation speed factor")
     ap.add_argument("--size", type=_size, default=d.window_size, help="window size in physical pixels, WxH")
+    ap.add_argument("--time-of-day", choices=preferences.TIMES, default=preferences.read().get("time_of_day", "day"),
+                    help="override saved lighting for this session")
     add_forest_options(ap)
     ap.add_argument("--fps", type=int, default=d.fps, help="target display rate (0 for uncapped)")
     ap.add_argument("--max-frames", type=int, default=None, help="quit with code 0 after N frames")
@@ -386,6 +418,7 @@ def watch(screen, args, run, scale, fullscreen=False, with_exit=False):
         present, limit = _presentation(args.fps)
         viewer = AgentViewer(
             run.track, run.params, run.env_cfg, as_policy(run.model), screen,
+            night=args.time_of_day == "night",
             forest_preview=use_forest(run.train_cfg.track, args.forest_preview),
             present=present, limit=limit,
             speed=args.speed, end_pause=args.end_pause, ui_scale=scale,

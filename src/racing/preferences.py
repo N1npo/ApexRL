@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+TIMES = ("day", "night")
 SIZES = ("1280x720", "1600x900", "1920x1080", "1024x768")
 
 
@@ -21,6 +22,8 @@ def read():
         data = {}
     if data.get("language") not in ("ru", "en"):
         data["language"] = "ru"
+    if data.get("time_of_day") not in TIMES:
+        data["time_of_day"] = "day"
     if data.get("size") not in SIZES:
         data["size"] = "1600x900"
     data["fullscreen"] = data.get("fullscreen") is True

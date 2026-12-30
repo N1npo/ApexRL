@@ -12,6 +12,7 @@ from racing.render.camera import HEADING_UP, Camera, target_phi
 from racing.render.dashboard import Dashboard
 from racing.render.draw import TrackArt, draw_frame, frame_array
 from racing.render.hud import hud_model
+from racing.render import lighting, tyre_marks
 from racing.track import stadium
 from tests.env.helpers import start
 
@@ -20,7 +21,10 @@ def test_training_and_rgb_array_without_dashboard(monkeypatch):
     def unexpected_dashboard(*args, **kwargs):
         pytest.fail("Only interactive clients should construct a dashboard")
 
+    monkeypatch.setattr(lighting.Lighting, "__init__", unexpected_dashboard)
     monkeypatch.setattr(Dashboard, "__init__", unexpected_dashboard)
+    monkeypatch.setattr(tyre_marks.TyreMarks, "__init__", unexpected_dashboard)
+    monkeypatch.setattr(tyre_marks, "slip_intensity", unexpected_dashboard)
     track, params = stadium(), CarParams()
     training = RaceVectorEnv(track, params, 2)
     training.reset(seed=7)
@@ -41,8 +45,8 @@ def test_training_and_rgb_array_without_dashboard(monkeypatch):
 
 
 @pytest.mark.parametrize("gt3", [False, True], ids=["scheme", "gt3"])
-@pytest.mark.parametrize("smooth", [False, True], ids=["legacy", "interactive"])
-def test_render_preserves_rollout(monkeypatch, gt3, smooth):
+@pytest.mark.parametrize("smooth,night", [(False, False), (True, False), (True, True)])
+def test_render_preserves_rollout(monkeypatch, gt3, smooth, night):
     track, params = stadium(), CarParams()
     cfg = EnvConfig(time_limit=0.5)
     baseline = core.RaceEnvCore(track, params, 1, cfg)
@@ -64,6 +68,7 @@ def test_render_preserves_rollout(monkeypatch, gt3, smooth):
     panel = Dashboard(surface, 1.0, "stadium")
     panel.reset(rendered.session, params, 0)
     art = TrackArt(track)
+    marks = tyre_marks.TyreMarks(params) if smooth else None
     crossed = False
     for tick in range(cfg.limit_ticks):
         events.clear()
@@ -75,8 +80,12 @@ def test_render_preserves_rollout(monkeypatch, gt3, smooth):
         size = panel.layout.world.size if smooth else surface.get_size()
         camera = Camera(car[st.X], car[st.Y], 0.0, 20.0, *size)
         options = dict(gt3=True, brakes=rendered.pedals[:, 1]) if gt3 else {}
+        if marks is not None:
+            marks.sample(session.state, session.time[0])
+            options["tyre_marks"] = marks
         draw_frame(panel.world, art, session, camera, steer=rendered.u * params.delta_max,
-                   params=params, smooth=smooth, minimap=not smooth, **options)
+                   params=params, smooth=smooth, minimap=not smooth, night=night,
+                   headlights=night and tick % 2 == 0, **options)
         if smooth:
             panel.sample(session, params, 0, rendered.u[0], rendered.u[0] * params.delta_max,
                          *rendered.pedals[0])

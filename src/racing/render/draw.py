@@ -56,7 +56,10 @@ class TrackArt:
         self.track = track
         self.cfg = cfg if cfg is not None else RenderConfig()
         self.gt3 = GT3()
+        self.lighting = None
         self.forest = None
+        self.stadium = None
+        self.circle = None
         left, right = edges(track)
         m, n = track.M, self.cfg.chunk_segments
         self.left: list[np.ndarray] = []
@@ -88,6 +91,24 @@ class TrackArt:
         self.mark_half = 0.5 * np.hypot(x1 - x0, y1 - y0)
         self._minimaps: dict[tuple[int, int], Minimap] = {}
         self._dashboard_map: Minimap | None = None
+
+    def load_scenery(self, track_name: str, forest_preview: bool) -> None:
+        """Only interactive clients opt in. Never infer scenery from geometry."""
+        self.lighting = None
+        self.forest = self.stadium = self.circle = None
+        if forest_preview:
+            from .forest import load_forest
+            self.forest = load_forest(self.track, track_name)
+        if track_name.lower() == "stadium":
+            from .stadium import load_stadium
+            self.stadium = load_stadium(self.track)
+        elif track_name.lower() == "circle":
+            from .circle import load_circle
+            self.circle = load_circle(self.track)
+
+    def covers(self, cam: Camera) -> bool:
+        return (self.circle is not None or self.stadium is not None
+                or (self.forest is not None and self.forest.covers(cam)))
 
     # --- visibility ---
     def view_radius(self, cam: Camera) -> float:
@@ -178,7 +199,7 @@ def _stroke(surface, color, points, width, normal):
     pygame.draw.aalines(surface, color, True, ribbon.tolist())
 
 
-def _smooth_track(surface, art, cam, chunks, marks):
+def _smooth_track(surface, art, cam, chunks, marks, tyre_marks):
     c = art.cfg
     co, si = math.cos(cam.phi), math.sin(cam.phi)
     rotation = np.array([[co, si], [si, -co]])
@@ -186,9 +207,9 @@ def _smooth_track(surface, art, cam, chunks, marks):
     origin = np.array([cam.cx, cam.cy])
     # pygame AA coordinates address pixel centres.
     center = np.array([cam.W / 2 - .5, cam.H / 2 - .5])
-    covered = art.forest is not None and art.forest.covers(cam)
+    covered = art.covers(cam)
     if covered:
-        art.forest.draw(surface, cam)
+        (art.circle or art.stadium or art.forest).draw(surface, cam)
         # A circle around a wide viewport also selects long stretches of
         # invisible road. Reject their strokes before building AA ribbons.
         ids = np.asarray(chunks)
@@ -205,24 +226,39 @@ def _smooth_track(surface, art, cam, chunks, marks):
         outlines.append((poly, normal))
     if art.forest is not None and not covered:
         art.forest.draw(surface, cam)
+
+    # Inset in screen pixels so the join stays fixed at every zoom. Paint
+    # the edges over the AA tips, but keep the full start line on top.
+    start = None
+    color = c.minisector if art.forest is None else (40, 40, 42)
+    for j in marks:
+        points = (art.marks[j] - origin) @ transform + center
+        dx, dy = points[1] - points[0]
+        length = math.hypot(dx, dy)
+        normal = np.array([-dy, dx]) / max(length, 1e-12)
+        if j == 0:
+            start = points, normal
+        elif length > c.edge_width_px:
+            inset = np.array([dx, dy]) * (c.edge_width_px / (2 * length))
+            points[0] += inset
+            points[1] -= inset
+            _stroke(surface, color, points, c.minisector_width_px, normal)
+
     for poly, normal in outlines:
         n = len(normal)
         for side in (poly[:n], poly[n:][::-1]):
             _stroke(surface, c.edge, side, c.edge_width_px, normal)
-    for j in marks:
-        points = (art.marks[j] - origin) @ transform + center
-        dx, dy = points[1] - points[0]
-        normal = np.array([-dy, dx]) / max(math.hypot(dx, dy), 1e-12)
-        color = c.minisector if j else c.start_line
-        if j and art.forest is not None:
-            color = (40, 40, 42)
-        width = c.minisector_width_px if j else c.start_line_width_px
-        _stroke(surface, color, points, width, normal)
+    if start is not None:
+        points, normal = start
+        _stroke(surface, c.start_line, points, c.start_line_width_px, normal)
+    if tyre_marks is not None:
+        scene = art.circle or art.stadium or art.forest
+        tyre_marks.draw(surface, cam, c.wheel_width, scene.ground if scene else (surface, c.background))
 
 
 def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool = True,
-               *, smooth: bool = False) -> None:
-    """Asphalt, edge lines, then the start line and minisector marks.
+               *, smooth: bool = False, tyre_marks=None) -> None:
+    """Draw asphalt, edge lines, start line and minisector marks.
 
     With ``clip`` only chunks and marks touching the view circle are drawn; the others
     give no pixels, so the picture is the same (``clip=False`` is a debugging switch).
@@ -231,7 +267,7 @@ def draw_track(surface: pygame.Surface, art: TrackArt, cam: Camera, clip: bool =
     chunks = art.visible_chunks(cam) if clip else range(len(art.poly))
     marks = art.visible_marks(cam) if clip else range(art.marks.shape[0])
     if smooth:
-        _smooth_track(surface, art, cam, chunks, marks)
+        _smooth_track(surface, art, cam, chunks, marks, tyre_marks)
         return
     for i in chunks:
         pygame.draw.polygon(surface, c.asphalt, _screen(cam, art.poly[i]))
@@ -361,6 +397,9 @@ def draw_frame(
     params: CarParams | None = None,
     clip: bool = True,
     minimap: bool = True,
+    tyre_marks=None,
+    night=False,
+    headlights=False,
 ) -> None:
     """Paint one frame: background, track, cars (``steer`` (N,) rad turns the front wheels), minimap.
 
@@ -369,13 +408,25 @@ def draw_frame(
     default rasterization for existing consumers such as Gymnasium rgb_array.
     """
     p = params if params is not None else CarParams()
-    if not (smooth and art.forest is not None and art.forest.covers(camera)):
+    if not (smooth and art.covers(camera)):
         surface.fill(art.cfg.background)
-    draw_track(surface, art, camera, clip=clip, smooth=smooth)
+    draw_track(surface, art, camera, clip=clip, smooth=smooth, tyre_marks=tyre_marks)
+    if night or headlights:
+        if art.lighting is None or art.lighting.night != night:
+            from .lighting import Lighting
+            art.lighting = Lighting(art, night)
+        nose = (p.a - p.b + art.cfg.body_length) / 2
+        art.lighting.draw(surface, camera, session.state[0], nose, headlights)
+        braking = brakes is not None and brakes[0] > 0
+        if night and braking:
+            art.lighting.draw_brake_spill(surface, camera, session.state[0], nose - art.cfg.body_length)
     length = art.cfg.body_length * camera.scale
     if not (gt3 and length >= art.cfg.min_car_px
-            and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth)):
+            and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth, headlights=headlights)):
         draw_cars(surface, camera, session.state, p, art.cfg, steer)
+        if headlights or night:
+            from .lighting import diagnostic_lamps
+            diagnostic_lamps(surface, camera, session.state[0], nose, art.cfg, headlights, braking)
     if minimap:
         draw_minimap(surface, art, session.state)
 

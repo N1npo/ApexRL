@@ -8,7 +8,8 @@ import numpy as np
 import pygame
 
 from racing.track import pose_at
-from .camera import world_to_screen
+from .projection import WorldProjection
+from .ground import Ground, OBJECT, ROAD, TURF, GRAVEL
 
 ASSETS = Path(__file__).with_name("assets")
 PPM = 8
@@ -81,6 +82,8 @@ class Landscape:
         self.top = math.ceil(track.y.max()) + ROAD_MAP_MARGIN_M
         self.rng = np.random.default_rng(911)
         self.size = tuple((math.ceil(np.ptp(axis))+2*ROAD_MAP_MARGIN_M+ROAD_MAP_EXTRA_M)*PPM for axis in (track.x, track.y))
+        self.width, self.height = (n // PPM for n in self.size)
+        self.ground = Ground(self, PPM, default=OBJECT)
         self.scene = pygame.Surface(self.size, pygame.SRCALPHA)
         self.s = np.linspace(0, track.L, math.ceil(track.L/.4)+1)
         self.wl = np.interp(self.s, track.s, track.w_left)
@@ -95,10 +98,12 @@ class Landscape:
         x, y, _ = pose_at(self.track, s, offset, 0)
         return np.column_stack(((x - self.left) * PPM, (self.top - y) * PPM))
 
-    def strip(self, a, b, color, s=None, target=None):
+    def strip(self, a, b, color, s=None, target=None, *, material=None):
         s = self.s if s is None else s
         polygon = np.concatenate((self.xy(s, a), self.xy(s, b)[::-1]))
         pygame.draw.polygon(self.scene if target is None else target, color, np.rint(polygon).tolist())
+        if material is not None:
+            self.ground.polygon(polygon, material)
 
     def terrain(self, tile):
         # Overlap adjacent patches with a soft border so no join is visible.
@@ -121,13 +126,13 @@ class Landscape:
         # Short overlapping ribbons avoid self-intersections at the hairpin.
         for i in range(0, len(self.s)-1, 50):
             part = self.s[i:i+51]
-            self.strip(-18, 18, (79, 97, 44), part)
+            self.strip(-18, 18, (79, 97, 44), part, material=TURF)
         for side in (-1, 1):
             for d in (0, 4):
                 self.strip(side*(6+d), side*(8+d), (96, 115, 49))
-        self.strip(-self.wr - 1, self.wl + 1, (131, 117, 75))
+        self.strip(-self.wr - 1, self.wl + 1, (131, 117, 75), material=GRAVEL)
         self.strip(-self.wr - .6, self.wl + .6, (119, 110, 75))
-        self.strip(-self.wr, self.wl, (76, 75, 76))
+        self.strip(-self.wr, self.wl, (76, 75, 76), material=ROAD)
 
         # Apply grain in blocks so temporary arrays stay small.
         for x in range(0, self.size[0], 512):
@@ -170,13 +175,14 @@ class Landscape:
         for i, t in enumerate(np.arange(start, end, 2.0)):
             s = np.linspace(t, t+2, 7)
             edge = np.interp(s, self.s, self.wl if side == 1 else self.wr)
-            self.strip(side*edge, side*(edge+1.05), (206, 47, 36) if i%2 else (226, 220, 199), s)
+            self.strip(side*edge, side*(edge+1.05), (206, 47, 36) if i%2 else (226, 220, 199), s,
+                       material=ROAD)
             self.strip(side*(edge+1.05), side*(edge+1.18), (77, 67, 55), s)
             self.strip(side*(edge+.94), side*(edge+1.04), (157, 36, 30) if i%2 else (179, 174, 159), s)
 
     def _rail(self, side):
         rail = self.wl+5.8 if side == 1 else -self.wr-5.8
-        self.strip(rail-.3, rail+.6, (40, 45, 28))
+        self.strip(rail-.3, rail+.6, (40, 45, 28), material=OBJECT)
         for x, y in self.xy(self.s[::6], rail[::6]-.25):
             pygame.draw.circle(self.scene, (153, 150, 138), (x, y), 3)
         for d, color in ((-.18, '#42464b'), (-.09, '#c7c7bc'), (.02, '#64676b'), (.12, '#aeb0ac')):
@@ -184,6 +190,7 @@ class Landscape:
 
     def _tyres(self, t, side):
         for x, y in self.xy(np.arange(t, t+6, .59), side*10.8):
+            self.ground.disc((x, y), 6)
             for radius, color in ((4, '#161811'), (3, '#47474b'), (2, '#080809')):
                 pygame.draw.circle(self.scene, color, (round(x), round(y)), radius)
 
@@ -207,6 +214,7 @@ class Landscape:
             tint = int(self.rng.integers(162, 256))
             crown.fill((tint, tint, tint, 255), special_flags=pygame.BLEND_RGBA_MULT)
             rect = crown.get_rect(center=tuple(np.rint(pos).astype(int)))
+            self.ground.disc(rect.center, d/2)
             placements.append((crown, rect))
         # Keep soft contact shadows under the trees, well clear of the track.
         for crown, rect in placements:
@@ -232,7 +240,7 @@ class Landscape:
         return self.scene
 
 
-class Forest:
+class Forest(WorldProjection):
     _cv = None
     backdrop = None
 
@@ -249,6 +257,7 @@ class Forest:
         self.width, self.height = (a/PPM for a in scene.size)
         self.buffer = None
         self.levels = {PPM: scene.bake()}
+        self.ground = scene.ground.pack()
         # Low-resolution forest beyond the road map for wide/zoomed-out cameras.
         self.backdrop = pygame.Surface((BACKDROP_SIZE_M, BACKDROP_SIZE_M), pygame.SRCALPHA)
         tile = pygame.transform.smoothscale(pygame.image.load(ASSETS / "woodland.png"), (BACKDROP_TILE_SIZE_M, BACKDROP_TILE_SIZE_M))
@@ -288,37 +297,7 @@ class Forest:
     def cache_bytes(self):
         levels = sum(s.get_pitch() * s.get_height() for s in self.levels.values())
         levels += self.backdrop.get_pitch()*self.backdrop.get_height()
-        return levels + (self.buffer.get_pitch()*self.buffer.get_height() if self.buffer else 0)
-
-    @staticmethod
-    def _pixels(image):
-        # Both surfaces are packed 32-bit SRCALPHA. Use the same byte order
-        # for input and output and release the pygame locks before blitting.
-        return np.frombuffer(image.get_buffer(), np.uint8).reshape(
-            image.get_height(), image.get_width(), 4)
-
-    def _affine(self, surface, cam, x, y, image, k, direct):
-        cv = self._cv
-        # Map destination pixel centres back into the prefiltered world layer.
-        c = math.cos(cam.phi)*k/cam.scale
-        s = math.sin(cam.phi)*k/cam.scale
-        u, v = (cam.W-1)/2, (cam.H-1)/2
-        matrix = np.array([[c, s, x*k-.5-c*u-s*v],
-                           [-s, c, y*k-.5+s*u-c*v]])
-        flags = cv.INTER_LINEAR | cv.WARP_INVERSE_MAP
-        if (direct and surface.get_bytesize() == 4
-                and surface.get_masks()[:3] == image.get_masks()[:3]
-                and surface.get_clip().contains((0, 0, cam.W, cam.H))):
-            # The dashboard shares the display's pitch. Only expose the world
-            # rectangle, and release the pygame lock before drawing the car.
-            pixels = pygame.surfarray.pixels2d(surface)[:cam.W, :cam.H].T
-            dst = pixels.view(np.uint8).reshape(cam.H, cam.W, 4)
-            cv.warpAffine(self._pixels(image), matrix, (cam.W, cam.H), dst=dst, flags=flags)
-            return
-        if self.buffer is None or self.buffer.get_size() != (cam.W, cam.H):
-            self.buffer = pygame.Surface((cam.W, cam.H), pygame.SRCALPHA)
-        cv.warpAffine(self._pixels(image), matrix, (cam.W, cam.H), dst=self._pixels(self.buffer), flags=flags)
-        surface.blit(self.buffer, (0, 0), special_flags=pygame.BLEND_ALPHA_SDL2)
+        return levels + self.ground.data.nbytes + (self.buffer.get_pitch()*self.buffer.get_height() if self.buffer else 0)
 
     def covers(self, cam):
         """A fully opaque view can replace the solid background and road."""
@@ -347,32 +326,3 @@ class Forest:
                           and abs(cam.cy)+dy < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M)
         self._project(surface, cam, dx, dy, self.left-pad, self.top+pad, self.levels[k], k,
                       interior and self.backdrop is not None)
-
-    def _project(self, surface, cam, dx, dy, origin_x, origin_y, image, k, direct):
-        x, y = cam.cx-origin_x, origin_y-cam.cy
-        if self._cv is not None:
-            return self._affine(surface, cam, x, y, image, k, direct)
-        x0, y0 = math.floor((x-dx)*k)-2, math.floor((y-dy)*k)-2
-        crop = pygame.Rect(x0, y0, math.ceil(2*dx*k)+6, math.ceil(2*dy*k)+6).clip(image.get_rect())
-        if not crop:
-            return
-        cx, cy = world_to_screen(cam, origin_x+(crop.x+crop.w/2)/k, origin_y-(crop.y+crop.h/2)/k)
-        src = image.subsurface(crop)
-        if abs(cam.phi) > 1e-8:
-            src = pygame.transform.rotate(src, -math.degrees(cam.phi))
-        ratio = cam.scale / k
-        left, top = cx - src.get_width()*ratio/2, cy - src.get_height()*ratio/2
-        visible = pygame.Rect(math.floor(-left/ratio)-2, math.floor(-top/ratio)-2,
-                              math.ceil(cam.W/ratio)+5, math.ceil(cam.H/ratio)+5).clip(src.get_rect())
-        if not visible:
-            return
-        # Align the first and last texel centres, not the edges. SDL expands
-        # N pixels by interpolating across N-1 intervals.
-        oy = ratio/2 if src.get_height() % 2 == 0 and abs(cam.phi) > 1e-8 else 0
-        pos = round(left+(visible.left+.5)*ratio-.5), round(top+(visible.top+.5)*ratio-.5-oy)
-        size = max(1, round((visible.w-1)*ratio)), max(1, round((visible.h-1)*ratio))
-        if self.buffer is None or self.buffer.get_width() < size[0] or self.buffer.get_height() < size[1]:
-            self.buffer = pygame.Surface((max(cam.W+32, size[0]), max(cam.H+32, size[1])), pygame.SRCALPHA)
-        result = self.buffer.subsurface((0, 0, *size))
-        pygame.transform.smoothscale(src.subsurface(visible), size, result)
-        surface.blit(result, pos, special_flags=pygame.BLEND_ALPHA_SDL2)
