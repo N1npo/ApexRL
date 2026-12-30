@@ -1,5 +1,7 @@
 """Project prefiltered world layers into the clipped gameplay viewport."""
+from collections import OrderedDict
 import math
+from time import perf_counter
 
 import numpy as np
 import pygame
@@ -77,3 +79,74 @@ class WorldProjection:
         result = self.buffer.subsurface((0, 0, *size))
         pygame.transform.smoothscale(src.subsurface(visible), size, result)
         surface.blit(result, pos, special_flags=pygame.BLEND_ALPHA_SDL2)
+
+
+def _bytes(surface):
+    return surface.get_pitch() * surface.get_height() if surface else 0
+
+
+class BakedScene(WorldProjection):
+    """Keep the original and a bounded LRU of aligned, prefiltered levels."""
+
+    limit = 128 * 1024**2
+    scales = (1.5, 3, 6, 12)
+
+    def __init__(self, track, plan_type, background):
+        start = perf_counter()
+        try:
+            import cv2
+        except (ImportError, OSError):
+            pass
+        else:
+            self._cv = cv2
+        plan = plan_type(track)
+        self.background = background
+        self.border = (*background[::-1], 255)  # packed BGRA
+        self.left, self.top = plan.left, plan.top
+        self.width, self.height = plan.width, plan.height
+        self.base = plan.bake()
+        self.levels = OrderedDict()
+        for k in reversed(self.scales[:-1]):
+            self._level(k)
+        self.setup_ms = (perf_counter()-start)*1000
+
+    @property
+    def cache_bytes(self):
+        return _bytes(self.base) + _bytes(self.buffer) + sum(map(_bytes, self.levels.values()))
+
+    def _trim(self, extra=0):
+        while self.levels and self.cache_bytes+extra > self.limit:
+            self.levels.popitem(last=False)
+
+    def _level(self, k):
+        # Keep the raster origin and resampling extent identical after eviction.
+        # Cropping before filtering changes low bits at the subregion edges.
+        if k == self.scales[-1]:
+            return self.base
+        if k in self.levels:
+            self.levels.move_to_end(k)
+            return self.levels[k]
+        size = round(self.width*k), round(self.height*k)
+        self._trim(4*size[0]*size[1])
+        layer = pygame.transform.smoothscale(self.base, size)
+        if self.cache_bytes+_bytes(layer) <= self.limit:
+            self.levels[k] = layer
+        return layer
+
+    def draw(self, surface, cam):
+        co, si = abs(math.cos(cam.phi)), abs(math.sin(cam.phi))
+        dx = (co*cam.W + si*cam.H)/(2*cam.scale)
+        dy = (si*cam.W + co*cam.H)/(2*cam.scale)
+        x, y = cam.cx-self.left, self.top-cam.cy
+        interior = min(x-dx, y-dy, self.width-x-dx, self.height-y-dy) > 2
+        if x+dx < 0 or y+dy < 0 or x-dx > self.width or y-dy > self.height:
+            surface.fill(self.background, (0, 0, cam.W, cam.H))
+            return
+        if not interior and self._cv is None:
+            surface.fill(self.background, (0, 0, cam.W, cam.H))
+        k = min(self.scales, key=lambda n: abs(math.log2(cam.scale/n)))
+        self._project(surface, cam, dx, dy, self.left, self.top, self._level(k), k, True)
+        if self.buffer is not None:
+            self._trim()
+            if self.cache_bytes > self.limit:
+                self.buffer = None

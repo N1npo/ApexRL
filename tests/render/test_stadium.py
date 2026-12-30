@@ -11,7 +11,7 @@ from racing.physics import CarParams
 from racing.render.app import ManualDriving
 from racing.render.camera import Camera, world_to_screen
 from racing.render.draw import TrackArt, draw_track, frame_array
-from racing.render import forest
+from racing.render import circle, forest
 from racing.render import stadium as scenery
 from racing.track import pose_at, stadium
 from tests.env.helpers import start, lane_actions
@@ -82,6 +82,7 @@ def test_selection(track, requested, monkeypatch):
     calls = []
     monkeypatch.setattr(forest, "Forest", lambda t: calls.append("technical"))
     monkeypatch.setattr(scenery, "Stadium", lambda t: calls.append("stadium"))
+    monkeypatch.setattr(circle, "load_circle", lambda t: calls.append("circle"))
     for name in ("technical", "stadium", "circle"):
         calls.clear()
         art = TrackArt(track)
@@ -90,7 +91,7 @@ def test_selection(track, requested, monkeypatch):
                 art.load_scenery(name, True)
         else:
             art.load_scenery(name, forest.use_forest(name, requested))
-        enabled = name == "stadium" or (name == "technical" and requested is not False)
+        enabled = name != "technical" or requested is not False
         assert calls == ([name] if enabled else [])
 
 

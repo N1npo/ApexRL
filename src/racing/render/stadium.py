@@ -1,14 +1,12 @@
 """Daytime Stadium artwork. All distances are metres in the track's XY frame."""
-from collections import OrderedDict
 import math
-from time import perf_counter
 import warnings
 
 import numpy as np
 import pygame
 
 from racing.track import pose_at
-from .projection import WorldProjection
+from .projection import BakedScene
 
 PPM = 12
 GRASS = (97, 137, 71)
@@ -250,73 +248,9 @@ class Circuit:
         return self.image
 
 
-def _bytes(surface):
-    return surface.get_pitch() * surface.get_height() if surface else 0
-
-
-class Stadium(WorldProjection):
-    """Keep the original and a bounded LRU of aligned, prefiltered levels."""
-
-    limit = 128 * 1024**2
-    border = (*GRASS[::-1], 255)  # BGRA in the packed projection surface
-
+class Stadium(BakedScene):
     def __init__(self, track):
-        start = perf_counter()
-        try:
-            import cv2
-        except (ImportError, OSError):
-            pass
-        else:
-            self._cv = cv2
-        plan = Circuit(track)
-        self.left, self.top = plan.left, plan.top
-        self.width, self.height = plan.width, plan.height
-        self.base = plan.bake()
-        self.levels = OrderedDict()
-        for k in (6, 3, 1.5):
-            self._level(k)
-        self.setup_ms = (perf_counter()-start)*1000
-
-    @property
-    def cache_bytes(self):
-        return _bytes(self.base) + _bytes(self.buffer) + sum(map(_bytes, self.levels.values()))
-
-    def _trim(self, extra=0):
-        while self.levels and self.cache_bytes+extra > self.limit:
-            self.levels.popitem(last=False)
-
-    def _level(self, k):
-        # Keep the raster origin and resampling extent identical after eviction.
-        # Cropping before filtering changes low bits at the subregion edges.
-        if k == PPM:
-            return self.base
-        if k in self.levels:
-            self.levels.move_to_end(k)
-            return self.levels[k]
-        size = round(self.width*k), round(self.height*k)
-        self._trim(4*size[0]*size[1])
-        layer = pygame.transform.smoothscale(self.base, size)
-        if self.cache_bytes+_bytes(layer) <= self.limit:
-            self.levels[k] = layer
-        return layer
-
-    def draw(self, surface, cam):
-        co, si = abs(math.cos(cam.phi)), abs(math.sin(cam.phi))
-        dx = (co*cam.W + si*cam.H)/(2*cam.scale)
-        dy = (si*cam.W + co*cam.H)/(2*cam.scale)
-        x, y = cam.cx-self.left, self.top-cam.cy
-        interior = min(x-dx, y-dy, self.width-x-dx, self.height-y-dy) > 2
-        if x+dx < 0 or y+dy < 0 or x-dx > self.width or y-dy > self.height:
-            surface.fill(GRASS, (0, 0, cam.W, cam.H))
-            return
-        if not interior and self._cv is None:
-            surface.fill(GRASS, (0, 0, cam.W, cam.H))
-        k = min((1.5, 3, 6, PPM), key=lambda n: abs(math.log2(cam.scale/n)))
-        self._project(surface, cam, dx, dy, self.left, self.top, self._level(k), k, True)
-        if self.buffer is not None:
-            self._trim()
-            if self.cache_bytes > self.limit:
-                self.buffer = None
+        super().__init__(track, Circuit, GRASS)
 
 
 def load_stadium(track):

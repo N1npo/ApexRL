@@ -58,6 +58,7 @@ class TrackArt:
         self.gt3 = GT3()
         self.forest = None
         self.stadium = None
+        self.circle = None
         left, right = edges(track)
         m, n = track.M, self.cfg.chunk_segments
         self.left: list[np.ndarray] = []
@@ -92,16 +93,20 @@ class TrackArt:
 
     def load_scenery(self, track_name: str, forest_preview: bool) -> None:
         """Only interactive clients opt in. Never infer scenery from geometry."""
-        self.forest = self.stadium = None
+        self.forest = self.stadium = self.circle = None
         if forest_preview:
             from .forest import load_forest
             self.forest = load_forest(self.track, track_name)
         if track_name.lower() == "stadium":
             from .stadium import load_stadium
             self.stadium = load_stadium(self.track)
+        elif track_name.lower() == "circle":
+            from .circle import load_circle
+            self.circle = load_circle(self.track)
 
     def covers(self, cam: Camera) -> bool:
-        return self.stadium is not None or (self.forest is not None and self.forest.covers(cam))
+        return (self.circle is not None or self.stadium is not None
+                or (self.forest is not None and self.forest.covers(cam)))
 
     # --- visibility ---
     def view_radius(self, cam: Camera) -> float:
@@ -202,7 +207,7 @@ def _smooth_track(surface, art, cam, chunks, marks):
     center = np.array([cam.W / 2 - .5, cam.H / 2 - .5])
     covered = art.covers(cam)
     if covered:
-        (art.stadium or art.forest).draw(surface, cam)
+        (art.circle or art.stadium or art.forest).draw(surface, cam)
         # A circle around a wide viewport also selects long stretches of
         # invisible road. Reject their strokes before building AA ribbons.
         ids = np.asarray(chunks)
