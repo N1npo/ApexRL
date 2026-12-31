@@ -340,7 +340,8 @@ class AgentViewer:
         if self.audio is not None:
             self.audio.update(self.surface, self.paused or self.reason is not None,
                               self.core.session.state[CAR], *self.core.pedals[CAR],
-                              (self.ticks - ticks0) * self.T)
+                              (self.ticks - ticks0) * self.T, art=self.art,
+                              hint=self.core.session.hint[CAR], steer=steer[CAR])
         if self.present is not None:
             self.present()
         if self.limit is not None:

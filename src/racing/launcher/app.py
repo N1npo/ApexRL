@@ -33,6 +33,8 @@ from .view import (
 )
 
 ASSETS = Path(__file__).resolve().parents[1] / "render" / "assets"
+VOLUMES = ("engine_volume", "tyre_volume")
+SLIDER_X, SLIDER_WIDTH = 950, 200
 METRICS = ("reward", "length", "off", "brake")
 
 
@@ -98,6 +100,7 @@ class Launcher(View):
         self.page = "train"
         self.active = True
         self.resume = self.confirm = self.recent = self.selected = False
+        self.slider = self.dragging = None
         self.job = self.loading = self.popup = self.focus = self.source = None
         self.metric = self.offset = 0
         self.error = self.detail = ""
@@ -154,6 +157,7 @@ class Launcher(View):
         self.page = page
         self.pad_next = 0
         self.focus = self.popup = None
+        self.slider = self.dragging = None
         self.error = self.detail = ""
         if self.job:
             self.job = None
@@ -347,6 +351,29 @@ class Launcher(View):
         self.box(rect, RED if on else "#3b3d43", TEXT if rect.collidepoint(self.mouse) else None, 17)
         pygame.draw.circle(self.canvas, TEXT, (rect.left + (47 if on else 17), rect.centery), 12)
         self.buttons.append((rect, lambda: self.pick(key, not on)))
+
+    def volume_slider(self, key, y):
+        value = self.form[key]
+        x = SLIDER_X + round(SLIDER_WIDTH * value / 100)
+        hit = pygame.Rect(SLIDER_X - 12, y - 18, SLIDER_WIDTH + 24, 36)
+        active = self.slider == key or hit.collidepoint(self.mouse)
+        self.text(self.tr(key), 829, y, width=106)
+        self.box((SLIDER_X, y - 3, SLIDER_WIDTH, 6), EDGE, None, 3)
+        if value:
+            self.box((SLIDER_X, y - 3, x - SLIDER_X, 6), RED, None, 3)
+        if active:
+            pygame.draw.circle(self.canvas, BLUE, (x, y), 12, 2)
+        pygame.draw.circle(self.canvas, TEXT, (x, y), 8)
+        self.text(f"{value}%", 1197, y, color=BLUE if active else TEXT, center=True)
+        self.buttons.append((hit, lambda: self.start_drag(key)))
+
+    def start_drag(self, key):
+        self.slider = self.dragging = key
+        self.drag_volume()
+
+    def drag_volume(self):
+        value = round((self.mouse[0] - SLIDER_X) * 100 / SLIDER_WIDTH)
+        self.form[self.dragging] = max(0, min(100, value))
 
     def pad_status(self):
         from racing.render.devices import gamepad_connected
@@ -604,14 +631,10 @@ class Launcher(View):
                 if not getattr(pygame, "mixer", None):
                     self.text(t("no_audio"), 829, 626, color=DIM, width=395)
                 else:
-                    self.text(t("engine_enabled"), 829, 612)
-                    self.switch(591, "engine_enabled", 1150)
-                    self.text(t("engine_volume"), 829, 672)
-                    volume = self.form["engine_volume"]
-                    self.text(f"{volume}%", 1098, 672)
-                    for x, step, sign in ((1035, -5, "−"), (1164, 5, "+")):
-                        self.button((x, 651, 50, 42), sign,
-                                    lambda s=step: self.pick("engine_volume", max(0, min(100, volume+s))))
+                    self.text(t("engine_enabled"), 829, 603, bold=True)
+                    self.switch(582, "engine_enabled", 1150)
+                    for key, y in zip(VOLUMES, (647, 689)):
+                        self.volume_slider(key, y)
             self.field(404, "size", preferences.SIZES)
             self.text(t("fullscreen"), 68, 485)
             self.switch(464)
@@ -730,9 +753,17 @@ class Launcher(View):
     def event(self, event):
         if event.type == pygame.QUIT:
             self.close()
+        elif event.type == pygame.WINDOWFOCUSLOST:
+            self.slider = self.dragging = None
+        elif self.dragging and event.type == pygame.MOUSEMOTION:
+            self.drag_volume()
+        elif self.dragging and event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            self.drag_volume()
+            self.dragging = None
         elif event.type == pygame.MOUSEWHEEL:
             self.scroll(-event.y)
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.slider = self.dragging = None
             self.focus = None
             self.error = self.detail = ""
             for rect, action in self.buttons:
@@ -743,7 +774,15 @@ class Launcher(View):
         elif event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
                 self.popup = self.focus = None
+                self.slider = self.dragging = None
                 self.confirm = False
+            elif (event.key == pygame.K_TAB and self.page == "settings" and not self.popup
+                  and getattr(pygame, "mixer", None)):
+                self.focus = self.dragging = None
+                self.slider = VOLUMES[1] if self.slider == VOLUMES[0] else VOLUMES[0]
+            elif self.slider and event.key in (pygame.K_LEFT, pygame.K_RIGHT):
+                step = 1 if event.key == pygame.K_RIGHT else -1
+                self.form[self.slider] = max(0, min(100, self.form[self.slider] + step))
             elif self.focus and event.key == pygame.K_a and event.mod & pygame.KMOD_CTRL:
                 self.selected = True
             elif self.focus and event.key == pygame.K_BACKSPACE:

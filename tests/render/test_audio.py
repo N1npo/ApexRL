@@ -103,7 +103,7 @@ def test_busy_mailbox_does_not_block_game():
     assert out.snapshot[1].burst == 1
     out.reset()
     out.update(None, True, car(0), 0, 0, 0)
-    assert out.output.read() == (2, audio.Tone(), True)
+    assert out.output.read() == (2, audio.Tone(), True, audio.Contact())
 
 
 def test_worker_shutdown_on_exception(monkeypatch):
@@ -141,3 +141,19 @@ def test_worker_shutdown_when_terminate_does_not_stop_it():
         if out.worker.is_alive():
             out.worker.kill()
         out.worker.join(timeout=2.)
+
+
+@pytest.mark.parametrize("engine,tyres", [(0, 50), (50, 0), (50, 50)])
+def test_shared_output(monkeypatch, engine, tyres):
+    monkeypatch.setattr(preferences, "read", lambda: dict(engine_enabled=True, engine_volume=engine,
+                                                          tyre_volume=tyres))
+    start = Mock()
+    monkeypatch.setattr(audio.EngineAudio, "start", start)
+    with audio.engine_output(CarParams()) as out:
+        start.assert_called_once()
+        mix = audio.Mixer(out.volume, out.tyre_volume)
+        assert bool(mix.tyres) == bool(tyres)
+        assert bool(mix.engine) == bool(engine)
+        data = mix.render(audio.Tone(), audio.Contact(road=.7), 1024)
+        assert data.any()
+        assert not mix.render(audio.Tone(), audio.Contact(road=.7), 1024, True)[480:].any()

@@ -195,7 +195,8 @@ class ManualDriving:
             self.dashboard.draw(self.art, self.session.state, self.hud, headlights=self.headlights)
         if self.audio is not None:
             self.audio.update(self.surface, self.paused, self.session.state[CAR],
-                              cmd.throttle, cmd.brake, dt_sim)
+                              cmd.throttle, cmd.brake, dt_sim, art=self.art,
+                              hint=self.session.hint[CAR], steer=applied.delta)
         if self.present is not None:
             self.present()
         if self.limit is not None:

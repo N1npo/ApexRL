@@ -6,22 +6,25 @@ from threading import Event
 from time import monotonic
 import wave
 
+import numpy as np
 import pygame
 
 from racing import preferences
 from . import language
+from .tyre_audio import Contact, TyreVoice, contact, materials
 from .engine import Gearbox, RATE, Tone, Voice
 
 BLOCK = 1024  # 21.3 ms at 48 kHz
 
 
 class EngineAudio:
-    def __init__(self, params, volume):
+    def __init__(self, params, volume, tyre_volume=0.):
         self.params = params
         self.volume = volume
+        self.tyre_volume = tyre_volume
         self.generation = 0
         self.reset()
-        self.snapshot = (0, Tone(), True)
+        self.snapshot = (0, Tone(), True, Contact())
         self.output = None
         self.worker = None
         self.warning_until = None
@@ -31,7 +34,7 @@ class EngineAudio:
         # Spawn only from explicit interactive entry points, never from env imports.
         ctx = mp.get_context("spawn")
         try:
-            self.output = _Output(ctx, self.volume)
+            self.output = _Output(ctx, self.volume, self.tyre_volume)
             self.worker = ctx.Process(target=self.output.run, name="engine-output", daemon=True)
             self.worker.start()
         except (OSError, RuntimeError):
@@ -59,8 +62,9 @@ class EngineAudio:
     def reset(self):
         self.generation += 1
         self.box = Gearbox(self.params)
+        self.contact = Contact()
 
-    def update(self, surface, paused, car, gas, brake, dt):
+    def update(self, surface, paused, car, gas, brake, dt, *, art=None, hint=None, steer=0.):
         if self.worker is not None and not self.failed:
             self.failed = self.output.failed.value or self.worker.exitcode is not None
         if self.failed:
@@ -74,8 +78,12 @@ class EngineAudio:
         if paused:
             self.box.disarm()
         elif dt > 0:
-            self.box.step(car, gas, brake, dt)
-        self.snapshot = (self.generation, self.box.tone, paused)
+            if self.volume:
+                self.box.step(car, gas, brake, dt)
+            if self.tyre_volume:
+                kinds = materials(car, self.params, art, hint) if art is not None else None
+                self.contact = contact(car, self.params, steer, kinds)
+        self.snapshot = (self.generation, self.box.tone, paused, self.contact)
 
         if self.output is not None:
             self.output.publish(*self.snapshot)
@@ -84,8 +92,9 @@ class EngineAudio:
 class _Output:
     """Shared mailbox and worker. Nothing here references a window or simulation."""
 
-    def __init__(self, ctx, volume):
+    def __init__(self, ctx, volume, tyre_volume=0.):
         self.volume = volume
+        self.tyre_volume = tyre_volume
         self.ready = ctx.Event()
         self.stop = ctx.Event()
         self.failed = ctx.RawValue("b", False)
@@ -93,15 +102,15 @@ class _Output:
         self.misses = ctx.RawValue("i", 0)
         self.blocks = ctx.RawValue("i", 0)
         self.lock = ctx.Lock()
-        self.values = ctx.RawArray("d", 2 + len(fields(Tone)))
-        self.publish(0, Tone(), True)
+        self.values = ctx.RawArray("d", 2 + len(fields(Tone)) + len(Contact._fields))
+        self.publish(0, Tone(), True, Contact())
 
-    def publish(self, generation, tone, paused):
+    def publish(self, generation, tone, paused, tyres):
         # If the reader owns the mailbox, retry with fresh data on the next frame.
         if self.lock.acquire(False):
             try:
                 self.values[:] = (generation, paused, tone.rpm, tone.load, tone.attack,
-                                  tone.shift, tone.change, tone.burst, tone.strength, tone.stopped)
+                                  tone.shift, tone.change, tone.burst, tone.strength, tone.stopped, *tyres)
             finally:
                 self.lock.release()
 
@@ -112,7 +121,8 @@ class _Output:
             generation, paused, *values = self.values[:]
         finally:
             self.lock.release()
-        return generation, Tone(*values), bool(paused)
+        split = len(fields(Tone))
+        return generation, Tone(*values[:split]), bool(paused), Contact(*values[split:])
 
     def run(self):
         device = None
@@ -148,13 +158,34 @@ class _Output:
                 device.close()
 
 
+class Mixer:
+    """Mix both voices in float PCM units with a single soft knee before S16."""
+    def __init__(self, volume, tyre_volume):
+        self.volume = volume
+        self.tyre_volume = tyre_volume
+        self.engine = Voice() if volume else None
+        self.tyres = TyreVoice() if tyre_volume else None
+
+    def render(self, tone, tyres, n, silent=False):
+        if self.tyres is None:
+            return self.engine.render(tone, n, self.volume, silent)
+        pcm = self.tyres.render(tyres, n, silent) * (32767 * self.tyre_volume)
+        if self.engine is not None:
+            pcm += self.engine.render(tone, n, self.volume, silent, floating=True)
+        high = np.abs(pcm) > 29500
+        if high.any():
+            peak = np.abs(pcm[high])
+            pcm[high] = np.sign(pcm[high]) * (29500 + 3200 * np.tanh((peak - 29500) / 3200))
+        return pcm.astype(np.int16)
+
+
 class _Playback:
     """SDL pulls PCM in the audio process. No window thread or channel queue involved."""
 
     def __init__(self, output):
         self.output = output
-        self.voice = Voice()
-        self.generation, self.tone, self.paused = 0, Tone(), True
+        self.voice = Mixer(self.output.volume, self.output.tyre_volume)
+        self.generation, self.tone, self.paused, self.tyres = 0, Tone(), True, Contact()
         self.last_call = monotonic()
         self.drained = Event()
         self.quiet = True
@@ -172,11 +203,11 @@ class _Playback:
                 return
             current = self.output.read()
             if current is not None:
-                generation, tone, paused = current
+                generation, tone, paused, tyres = current
                 if generation == self.generation or self.quiet:
                     if generation != self.generation:
-                        self.voice = Voice()
-                    self.generation, self.tone, self.paused = current
+                        self.voice = Mixer(self.output.volume, self.output.tyre_volume)
+                    self.generation, self.tone, self.paused, self.tyres = current
                 else:
                     # Fade out the old session before reading from the new one.
                     self.paused = True
@@ -184,7 +215,7 @@ class _Playback:
             if self.quiet and mute:
                 buffer[:] = bytes(len(buffer))
             else:
-                pcm = self.voice.render(self.tone, samples, self.output.volume, silent=mute)
+                pcm = self.voice.render(self.tone, self.tyres, samples, silent=mute)
                 buffer[:] = pcm.tobytes()
                 self.output.blocks.value += 1
             self.quiet = mute
@@ -200,10 +231,12 @@ class _Playback:
 @contextmanager
 def engine_output(params):
     settings = preferences.read()
-    if not settings["engine_enabled"] or not settings["engine_volume"]:
+    engine = settings["engine_volume"]
+    tyres = settings.get("tyre_volume", engine)
+    if not settings["engine_enabled"] or not (engine or tyres):
         yield None
         return
-    audio = EngineAudio(params, settings["engine_volume"]/100)
+    audio = EngineAudio(params, engine/100, tyres/100)
     audio.start()
     try:
         if audio.worker is not None:

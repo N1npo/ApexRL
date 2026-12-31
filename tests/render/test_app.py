@@ -407,7 +407,7 @@ def test_audio_follows_applied_drive_only(track):
 
     pairs = [(_app(track, script), script) for script in (Script(.9), Script(.9))]
     app = pairs[0][0]
-    app.audio = EngineAudio(P, .5)
+    app.audio = EngineAudio(P, .5, .5)
     assert app.audio.box.tone.rpm == 1000
     for action in (None, None, Action.PAUSE_ON, Action.PAUSE, Action.RECOVER, Action.RESTART):
         old = app.audio.generation

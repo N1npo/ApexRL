@@ -163,7 +163,7 @@ class Voice:
             signal += .42 * np.maximum(0, (3500-rpm)/2500) * higher
         return signal * (.23 + 1.0*load)
 
-    def render(self, tone, n, volume=1., silent=False):
+    def render(self, tone, n, volume=1., silent=False, *, floating=False):
         t = np.arange(1, n+1) / RATE
         if silent or tone.stopped:
             self.tail = np.empty(0)
@@ -202,4 +202,5 @@ class Voice:
             self.tail = self.tail[m:]
         gain = np.clip(self.gain + t*(RATE/FADE)*(-1 if silent else 1), 0, 1)
         self.gain = gain[-1]
-        return (np.tanh(signal)*(.89*32767*volume)*gain).astype(np.int16)
+        pcm = np.tanh(signal)*(.89*32767*volume)*gain
+        return pcm if floating else pcm.astype(np.int16)
