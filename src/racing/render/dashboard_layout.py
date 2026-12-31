@@ -176,7 +176,7 @@ class DashboardChrome:
         self._put(surface, hud.gear, h * .39, h * 2.06, y + h // 2, h * .5)
 
     def indicator_strip(self, surface, count):
-        """Draw the extension beside the gear and return the first slot."""
+        """Return fixed-pitch cells beside the gear, in display order."""
         h = self.badge_height
         height = round(.413 * h)
         bottom = self.layout.world.bottom - h // 10 + 1
@@ -189,7 +189,7 @@ class DashboardChrome:
                                            (right + lean, top), (right, bottom)])
         for x in (left, right):
             _slash(surface, x, top, height, max(1, round(h / 46)), LINE)
-        return pygame.Rect(left + lean + 2, top, pitch, height)
+        return [pygame.Rect(left + lean + 2 + i*pitch, top, pitch, height) for i in range(count)]
 
     def _status(self, surface, hud):
         size = round(20 * self.scale)

@@ -40,6 +40,38 @@ def _headlight_icon(r: int, enabled: bool) -> pygame.Surface:
     return pygame.transform.smoothscale(image, (w, h))
 
 
+@lru_cache(maxsize=32)
+def _esp_icon(r: int, amber: bool) -> pygame.Surface:
+    """Rear view, cut-out glass and two offset tyre trails, supersampled like the lights."""
+    image = pygame.Surface((320, 320), pygame.SRCALPHA)
+    ink = (255, 181, 31) if amber else (127, 136, 146)
+    clear = (0, 0, 0, 0)
+    pygame.draw.polygon(image, ink, [(54, 100), (86, 20), (234, 20), (266, 100)])
+    pygame.draw.polygon(image, clear, [(86, 84), (104, 42), (216, 42), (234, 84)])
+    pygame.draw.rect(image, ink, (38, 89, 244, 78), border_radius=21)
+    for x in (80, 240):
+        pygame.draw.rect(image, clear, (x-21, 109, 42, 19), border_radius=7)
+        pygame.draw.rect(image, ink, (x-19, 151, 38, 40), border_radius=9)
+        path = [(x+dx, y) for dx, y in ((0, 212), (-18, 220), (-21, 231), (-12, 240),
+                                          (20, 253), (28, 264), (23, 277), (-12, 301))]
+        pygame.draw.lines(image, ink, False, path, 21)
+        for point in path:
+            pygame.draw.circle(image, ink, point, 10)
+    return pygame.transform.smoothscale(image, (4*r, 4*r))
+
+
+@lru_cache(maxsize=32)
+def _abs_icon(r: int, amber: bool) -> pygame.Surface:
+    """Brake brackets around a compact ABS wordmark."""
+    ink = (255, 181, 31) if amber else (127, 136, 146)
+    image = pygame.Surface((400, 320), pygame.SRCALPHA)
+    for start in (.0, 3.14159):
+        pygame.draw.arc(image, ink, (8, 8, 384, 304), start - .88, start + .88, 23)
+    word = pygame.font.Font(None, 156).render("ABS", True, ink)
+    image.blit(word, word.get_rect(center=(200, 160)))
+    return pygame.transform.smoothscale(image.premul_alpha(), (5*r, 4*r))
+
+
 @dataclass(frozen=True, slots=True)
 class Readings:
     """Applied controls and tyre slip at one completed simulation step."""
@@ -98,17 +130,27 @@ class Dashboard:
         w, h, inset = self._viewport()
         return replace(camera, W=w, H=h, vertical_inset=inset, scale=camera.scale * h / camera.H)
 
-    def draw_headlights(self, enabled):
+    def draw_headlights(self, enabled, esp=None, abs_icon=None):
+        count = 3 if abs_icon is not None else (1 if esp is None else 2)
         if self.layout:
-            slot = self.chrome.indicator_strip(self.surface, count=1)
+            slots = self.chrome.indicator_strip(self.surface, count)
+            slot = slots[0]
             r = max(4, min(round(slot.h * .24), slot.w // 4))
             x, y = slot.center
         else:
             r = max(4, min(round(8*self.ui_scale), self.size[0]//40))
             x, y = self.size[0]-3*r, self.size[1]-2*r
-            pygame.draw.rect(self.surface, (14, 15, 17), (x-3*r, y-2*r, 6*r, 4*r), border_radius=r)
+            slots = [pygame.Rect(x-3*r-6*r*i, y-2*r, 6*r, 4*r) for i in range(count)]
+            pygame.draw.rect(self.surface, (14, 15, 17), slots[-1].union(slots[0]), border_radius=r)
         icon = _headlight_icon(r, enabled)
         self.surface.blit(icon, icon.get_rect(center=(x, y)), special_flags=pygame.BLEND_PREMULTIPLIED)
+        if esp in ("grey", "amber"):
+            icon = _esp_icon(r, esp == "amber")
+            self.surface.blit(icon, icon.get_rect(center=slots[1].center), special_flags=pygame.BLEND_PREMULTIPLIED)
+
+        if abs_icon in ("grey", "amber"):
+            icon = _abs_icon(r, abs_icon == "amber")
+            self.surface.blit(icon, icon.get_rect(center=slots[2].center), special_flags=pygame.BLEND_PREMULTIPLIED)
 
     def _viewport(self):
         w, h = self.layout.world.size if self.layout else self.world.get_size()
@@ -148,12 +190,12 @@ class Dashboard:
 
         panel = self.layout
         self.chrome.draw(self.surface, hud, self.track_name, with_exit=self.with_exit, **viewer)
-        self.draw_headlights(headlights)
+        self.draw_headlights(headlights, hud.esp, hud.abs_icon)
         draw_dashboard_map(self.surface, panel.track, art, state)
         r = self.readings
         self.instruments.draw_tyres(self.surface, panel.tyres, r.slip, r.delta if tyre_delta is None else tyre_delta)
         if inputs is None:
-            inputs = (r.u, r.throttle, r.brake)
+            inputs = (r.u, r.throttle, r.brake, hud.requested_throttle, hud.requested_brake)
         self.instruments.draw_inputs(self.surface, panel.inputs, *inputs)
         self.force.draw(self.surface, panel.force, alpha)
         if self.telemetry is not None:

@@ -308,20 +308,23 @@ def test_engine_settings(ui, monkeypatch):
     ui.navigate("settings")
     assert ui.form["engine_enabled"] and ui.form["engine_volume"] == 50
     ui.draw()
-    for x, y in [(1160, 605)] + [(1050, 670)] * 4:
-        next(fn for rect, fn in ui.buttons if rect.collidepoint(x, y))()
+    for x, y in [(1160, 605), (1010, 647), (984, 689)]:
+        ui.mouse = (x, y)
+        ui.event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1))
+        ui.event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1))
         ui.draw()
     ui.save()
     assert not preferences.read()["engine_enabled"]
     assert preferences.read()["engine_volume"] == 30
+    assert preferences.read()["tyre_volume"] == 17
     ui.navigate("settings")
-    ui.form["engine_volume"] = 80
+    ui.form.update(engine_volume=80, tyre_volume=0)
     ui.navigate("train")
-    assert ui.form["engine_volume"] == 30
+    assert ui.form["engine_volume"] == 30 and ui.form["tyre_volume"] == 17
     monkeypatch.setattr(pygame, "mixer", None)
     ui.navigate("settings")
     ui.draw()
-    assert not any(rect.collidepoint(1050, 670) for rect, _ in ui.buttons)
+    assert not any(rect.collidepoint(1050, 647) for rect, _ in ui.buttons)
     preferences.save(dict(engine_enabled=1, engine_volume=-1))
     assert preferences.read()["engine_enabled"] is True
     assert preferences.read()["engine_volume"] == 50
@@ -350,3 +353,36 @@ def test_time_of_day(ui, monkeypatch):
     assert launches == ["night", "day"]
     assert preferences.read()["time_of_day"] == "day"
     assert preferences.read()["future"] == {"sound": 1}
+
+
+@pytest.mark.parametrize("language,size", [("ru", (1024, 768)), ("en", (1920, 1080))])
+def test_volume_drag_and_focus(ui, language, size):
+    ui.navigate("settings")
+    ui.change_language(language)
+    ui.draw()
+
+    def move(kind, x, y):
+        w, h = size
+        ui.mouse = (round(x*w/app.WIDTH)*app.WIDTH//w, round(y*h/app.HEIGHT)*app.HEIGHT//h)
+        ui.event(pygame.event.Event(kind, button=1))
+
+    move(pygame.MOUSEBUTTONDOWN, 1050, 689)
+    move(pygame.MOUSEMOTION, 0, 510)
+    assert ui.form["tyre_volume"] == 0
+    move(pygame.MOUSEBUTTONUP, 1270, 510)
+    move(pygame.MOUSEMOTION, 0, 510)
+    assert ui.form["tyre_volume"] == 100
+    for key in (pygame.K_TAB, pygame.K_RIGHT, pygame.K_TAB, pygame.K_LEFT):
+        ui.event(pygame.event.Event(pygame.KEYDOWN, key=key, mod=0))
+    assert ui.form["engine_volume"] == 51 and ui.form["tyre_volume"] == 99
+    ui.draw()
+    move(pygame.MOUSEBUTTONDOWN, 1050, 647)
+    ui.event(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+    assert ui.dragging is ui.slider is None
+
+
+def test_old_muted_preferences(ui):
+    preferences.location().write_text('{"engine_volume":0}', encoding="utf8")
+    assert preferences.read()["tyre_volume"] == 0
+    preferences.save(dict(engine_volume=35, tyre_volume=True))
+    assert preferences.read()["tyre_volume"] == 35

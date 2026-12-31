@@ -15,8 +15,10 @@ def forbidden(*args, **kwargs):
 
 
 pygame.init = pygame.mixer.init = pygame.mixer.Sound = forbidden
+sys.modules["racing.render.tyre_audio"] = None
 sys.modules["racing.render.audio"] = None
 sys.modules["racing.render.engine"] = None
+sys.modules["racing.render.assist"] = None
 (root / f"guard-{os.getpid()}").touch()
 
 
@@ -29,7 +31,7 @@ if __name__ == "__main__":
     from tests.train.smoke import ENV_CFG, smoke_config
 
     preferences.location = lambda: root / "settings.json"
-    preferences.save(dict(engine_enabled=True, engine_volume=100))
+    preferences.save(dict(engine_enabled=True, engine_volume=100, tyre_volume=100))
     for mode in ("inproc", "workers"):
         cfg = smoke_config(root, name=mode, mode=mode, n_procs=2 if mode == "workers" else 1,
                            total_steps=512, checkpoint_every=512, eval_every=512)

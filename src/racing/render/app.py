@@ -19,6 +19,8 @@ import numpy as np
 
 from racing.physics import CarParams, make_controls
 from racing.physics import state as st
+from racing.physics.abs import AbsState
+from racing.sim.session import advance_with_abs
 from racing.sim import Session, advance, make_session, recover, restart
 from racing.track import Track
 
@@ -26,6 +28,7 @@ from .camera import follow, toggle_mode, zoom
 from .clock import FrameClock, RtMeter
 from .config import DriveConfig, RenderConfig
 from .controls import rate_limit, steer_angle
+from .assist import Assistance, correct
 from .devices import Action, Command
 from .dashboard import Dashboard
 from .window import Window
@@ -83,7 +86,9 @@ class ManualDriving:
         self.present = present
         self.limit = limit
         self.ui_scale = ui_scale
+        self.abs_state = AbsState()
         self.assist = assist
+        self.assistance = Assistance()
         self.gt3 = True
         self.night = self.headlights = night
         self.brakes = np.zeros(self.session.n)
@@ -113,6 +118,9 @@ class ManualDriving:
             else:
                 self.tyre_marks.clear()
             self.brakes[CAR] = 0.0
+            self.assistance = Assistance()
+            self.abs_state = AbsState()
+            self.delta = 0.0
             self.u = 0.0
             self.dashboard.reset(self.session, self.params, CAR)
             if self.audio is not None:
@@ -133,6 +141,8 @@ class ManualDriving:
             self.camera = toggle_mode(self.camera)
         elif action == Action.ASSIST:
             self.assist = not self.assist
+            self.assistance = Assistance()
+            self.abs_state = AbsState()
 
     # --- loop ---
     def frame(self) -> bool:
@@ -155,17 +165,30 @@ class ManualDriving:
         car = self.session.state[CAR]
         v = math.hypot(car[st.VX], car[st.VY])
         self.u = rate_limit(self.u, cmd.x_target, dt_sim, self.dcfg.steer_rate)
-        self.delta = steer_angle(self.u, v, self.params, self.assist, self.dcfg)
-
         if k > 0:
+            self.delta = steer_angle(self.u, v, self.params, self.assist, self.dcfg)
+            if self.assist and not self.gear_pending:
+                self.assistance = correct(car, self.params, self.dcfg, self.delta, cmd.throttle,
+                                          dt_sim, self.assistance)
+            else:
+                self.assistance = Assistance(cmd.throttle, cmd.throttle, self.delta, self.delta)
+            throttle = self.assistance.throttle
+            self.delta = self.assistance.delta
             controls = make_controls(self.session.n)
             controls[CAR] = (
-                cmd.throttle, cmd.brake, self.delta, -car[st.GEAR] if self.gear_pending else 0.0,
+                throttle, cmd.brake, self.delta, -car[st.GEAR] if self.gear_pending else 0.0,
             )
-            self.session, _ = advance(self.track, self.params, self.session, controls, k)
+            if self.assist and cmd.brake > 0:
+                self.session, _, self.abs_state = advance_with_abs(
+                    self.track, self.params, self.session, controls, k, CAR, self.abs_state)
+            else:
+                self.abs_state = AbsState()
+                self.session, _ = advance(self.track, self.params, self.session, controls, k)
             self.tyre_marks.sample(self.session.state, self.session.time[CAR])
+            # GT3 lamps and night spill follow the pedal, including ABS pressure dumps.
             self.brakes[CAR] = cmd.brake
-            self.dashboard.sample(self.session, self.params, CAR, self.u, self.delta, cmd.throttle, cmd.brake)
+            brake = self.abs_state.brake(cmd.brake, self.params)
+            self.dashboard.sample(self.session, self.params, CAR, self.u, self.delta, throttle, brake)
             self.gear_pending = False
         if not self.paused:
             self.rt.add(dt_sim, wall_dt)
@@ -187,15 +210,22 @@ class ManualDriving:
         self.hud = hud_model(
             self.track, self.session, CAR, applied.u, applied.throttle, applied.brake,
             self.assist, self.fps, self.rt.ratio(), self.paused,
+            requested_brake=self.brakes[CAR],
+            abs_icon=("hidden" if not self.assist else
+                      "amber" if not self.paused and self.abs_state.amber else "grey"),
+            requested_throttle=self.assistance.request,
+            esp=("hidden" if not self.assist else
+                 "amber" if not self.paused and self.assistance.amber else "grey"),
         )
         if self.dashboard.layout is None:
             draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
-            self.dashboard.draw_headlights(self.headlights)
+            self.dashboard.draw_headlights(self.headlights, self.hud.esp, self.hud.abs_icon)
         else:
             self.dashboard.draw(self.art, self.session.state, self.hud, headlights=self.headlights)
         if self.audio is not None:
             self.audio.update(self.surface, self.paused, self.session.state[CAR],
-                              cmd.throttle, cmd.brake, dt_sim)
+                              applied.throttle, applied.brake, dt_sim, art=self.art,
+                              hint=self.session.hint[CAR], steer=applied.delta)
         if self.present is not None:
             self.present()
         if self.limit is not None:

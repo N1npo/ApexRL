@@ -359,7 +359,8 @@ def test_assist_toggle(track):
         app.frame()
     v = float(np.hypot(app.session.state[0, st.VX], app.session.state[0, st.VY]))
     assert app.u == 1.0
-    assert app.delta == pytest.approx(delta_cap(v, P, DCFG), abs=0.01) and app.delta < 0.2
+    assert app.assistance.base == pytest.approx(delta_cap(v, P, DCFG), abs=0.01)
+    assert app.assistance.active and 0 < app.delta < app.assistance.base < 0.2
     inp.press(Action.ASSIST)
     app.frame()
     assert app.delta == pytest.approx(P.delta_max)
@@ -407,7 +408,7 @@ def test_audio_follows_applied_drive_only(track):
 
     pairs = [(_app(track, script), script) for script in (Script(.9), Script(.9))]
     app = pairs[0][0]
-    app.audio = EngineAudio(P, .5)
+    app.audio = EngineAudio(P, .5, .5)
     assert app.audio.box.tone.rpm == 1000
     for action in (None, None, Action.PAUSE_ON, Action.PAUSE, Action.RECOVER, Action.RESTART):
         old = app.audio.generation

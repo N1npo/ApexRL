@@ -100,6 +100,29 @@ class RenderConfig:
 
 
 @dataclass(frozen=True)
+class StabilityConfig:
+    entry_margin: float = 4.0      # m/s above tyre low-speed region
+    exit_margin: float = 2.0
+    yaw_tau: float = .12           # s
+    yaw_error: float = .10         # rad/s
+    release_ratio: float = .75     # hysteresis on confirmed slip
+    beta_start: float = .028       # rad
+    rear_start: float = .38        # fractions of peak slip
+    front_start: float = 1.0
+    spin_start: float = .85
+    push_delay: float = .14        # s
+    push_cut: float = .20          # fraction of pedal request
+    max_cut: float = .85
+    cut_gain: float = .85
+    attack: float = 5.0            # fraction/s
+    release: float = 1.8
+    authority: float = .65         # fraction of current steering cap
+    steer_rate: float = .85        # rad/s
+    beta_gain: float = 1.1
+    yaw_gain: float = .09          # s
+
+
+@dataclass(frozen=True)
 class DriveConfig:
     # --- stick (design D9) ---
     deadzone: float = 0.08              # d
@@ -122,6 +145,8 @@ class DriveConfig:
     rt_window: float = 1.0              # s, window of the real-time factor
     fps_tau: float = 0.5                # s, smoothing of the displayed FPS
     window_size: tuple[int, int] = (1600, 900)
+
+    stability: StabilityConfig = StabilityConfig()
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.deadzone < 1.0:

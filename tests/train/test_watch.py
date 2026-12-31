@@ -431,13 +431,13 @@ def test_quit_during_restart_at_4x(ring):
     assert not viewer.frame()
 
 
-@pytest.mark.parametrize("speed", [1, 2, 4])
+@pytest.mark.parametrize("speed", [.25, 1, 2, 4, 8])
 def test_audio_determinism(ring, speed):
     from racing.render.audio import EngineAudio
 
     clients = [make_viewer(ring, speed=speed, frame_dt=.017) for _ in range(2)]
     viewer, _ = clients[0]
-    viewer.audio = EngineAudio(P, .5)
+    viewer.audio = EngineAudio(P, .5, .5)
     other = clients[1][0]
     traces = [[], []]
 
