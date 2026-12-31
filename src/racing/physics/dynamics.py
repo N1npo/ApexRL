@@ -12,6 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from . import state as st
+from .abs import AbsState, modulate
 from .loads import wheel_loads
 from .params import CarParams
 from .powertrain import _drive_torques_clipped, brake_torques
@@ -76,7 +77,8 @@ def _control_terms(c: np.ndarray, p: CarParams, k: _StepConsts) -> _ControlTerms
     )
 
 
-def _step_inplace(s: np.ndarray, u: _ControlTerms, p: CarParams, k: _StepConsts) -> None:
+def _step_inplace(s: np.ndarray, u: _ControlTerms, p: CarParams, k: _StepConsts,
+                  manual=None) -> AbsState | None:
     """Advance the state array ``s`` (owned by the caller) by one step, in place."""
     dt = k.dt
     vx, vy, r = s[:, st.VX], s[:, st.VY], s[:, st.R]
@@ -114,6 +116,14 @@ def _step_inplace(s: np.ndarray, u: _ControlTerms, p: CarParams, k: _StepConsts)
     # 5. wheel spin with the brake stick clamp (design D6)
     omega_star = omega + (t_drive - fx * radius) * k.dt_over_inertia  # dt*(T - Fx*R)/I_w
     b = u.brake_dw
+    history = None
+    if manual is not None:
+        car, last, request = manual
+        history = modulate(last, request, p, dt, vx[car], gear[car], u.gear_requested[car],
+                           vx_w[car], omega[car] * radius)
+        if history.active:
+            b = b.copy()
+            b[car] = history.applied * k.dt_over_inertia
     # = where(|omega*| <= b, 0, omega* - sign(omega*)*b)
     omega_new = np.sign(omega_star) * np.maximum(np.abs(omega_star) - b, 0.0)
 
@@ -166,6 +176,23 @@ def _step_inplace(s: np.ndarray, u: _ControlTerms, p: CarParams, k: _StepConsts)
     s[:, st.KAPPA] = kappa_new
     s[:, st.ALPHA] = alpha_new
     s[:, st.GEAR] = gear
+    return history
+
+
+def step_n_abs(state, controls, params, dt, k, car, history: AbsState):
+    """Opt-in manual integration. Never share pressure history between cars."""
+    if k < 1 or dt != .001 or not 0 <= car < len(state):
+        raise ValueError("ABS requires positive steps, 1 ms and a valid car index")
+    c = np.asarray(controls, dtype=np.float64)
+    if c[car, st.BRAKE] <= 0:
+        return step_n(state, c, params, dt, k), AbsState()
+    s = np.array(state, dtype=np.float64, copy=True)
+    consts = _step_consts(params, dt)
+    u = _control_terms(c, params, consts)
+    request = brake_torques(c[car:car+1, st.BRAKE], params)[0]
+    for _ in range(k):
+        history = _step_inplace(s, u, params, consts, (car, history, request))
+    return s, history
 
 
 def step(state: np.ndarray, controls: np.ndarray, params: CarParams, dt: float = 1e-3) -> np.ndarray:

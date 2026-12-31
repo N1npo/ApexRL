@@ -60,6 +60,18 @@ def _esp_icon(r: int, amber: bool) -> pygame.Surface:
     return pygame.transform.smoothscale(image, (4*r, 4*r))
 
 
+@lru_cache(maxsize=32)
+def _abs_icon(r: int, amber: bool) -> pygame.Surface:
+    """Brake brackets around a compact ABS wordmark."""
+    ink = (255, 181, 31) if amber else (127, 136, 146)
+    image = pygame.Surface((400, 320), pygame.SRCALPHA)
+    for start in (.0, 3.14159):
+        pygame.draw.arc(image, ink, (8, 8, 384, 304), start - .88, start + .88, 23)
+    word = pygame.font.Font(None, 156).render("ABS", True, ink)
+    image.blit(word, word.get_rect(center=(200, 160)))
+    return pygame.transform.smoothscale(image.premul_alpha(), (5*r, 4*r))
+
+
 @dataclass(frozen=True, slots=True)
 class Readings:
     """Applied controls and tyre slip at one completed simulation step."""
@@ -118,8 +130,8 @@ class Dashboard:
         w, h, inset = self._viewport()
         return replace(camera, W=w, H=h, vertical_inset=inset, scale=camera.scale * h / camera.H)
 
-    def draw_headlights(self, enabled, esp=None):
-        count = 1 if esp is None else 2
+    def draw_headlights(self, enabled, esp=None, abs_icon=None):
+        count = 3 if abs_icon is not None else (1 if esp is None else 2)
         if self.layout:
             slots = self.chrome.indicator_strip(self.surface, count)
             slot = slots[0]
@@ -135,6 +147,10 @@ class Dashboard:
         if esp in ("grey", "amber"):
             icon = _esp_icon(r, esp == "amber")
             self.surface.blit(icon, icon.get_rect(center=slots[1].center), special_flags=pygame.BLEND_PREMULTIPLIED)
+
+        if abs_icon in ("grey", "amber"):
+            icon = _abs_icon(r, abs_icon == "amber")
+            self.surface.blit(icon, icon.get_rect(center=slots[2].center), special_flags=pygame.BLEND_PREMULTIPLIED)
 
     def _viewport(self):
         w, h = self.layout.world.size if self.layout else self.world.get_size()
@@ -174,12 +190,12 @@ class Dashboard:
 
         panel = self.layout
         self.chrome.draw(self.surface, hud, self.track_name, with_exit=self.with_exit, **viewer)
-        self.draw_headlights(headlights, hud.esp)
+        self.draw_headlights(headlights, hud.esp, hud.abs_icon)
         draw_dashboard_map(self.surface, panel.track, art, state)
         r = self.readings
         self.instruments.draw_tyres(self.surface, panel.tyres, r.slip, r.delta if tyre_delta is None else tyre_delta)
         if inputs is None:
-            inputs = (r.u, r.throttle, r.brake, hud.requested_throttle)
+            inputs = (r.u, r.throttle, r.brake, hud.requested_throttle, hud.requested_brake)
         self.instruments.draw_inputs(self.surface, panel.inputs, *inputs)
         self.force.draw(self.surface, panel.force, alpha)
         if self.telemetry is not None:

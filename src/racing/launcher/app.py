@@ -50,7 +50,7 @@ CONTROLS = (
     ("Масштаб", "Zoom", "+ / −", "D-pad ↑ ↓"),
     ("Фары", "Headlights", "H", "—"),
     ("Вид колёс", "Wheel view", "V", "—"),
-    ("Помощь в вождении", "Driving assist", "Tab", ("Стик (наж.)", "Click LS")),
+    ("Помощь (ESP, ABS)", "Assist (ESP, ABS)", "Tab", ("Стик (наж.)", "Click LS")),
     ("Полный экран", "Fullscreen", "F11", "—"),
     ("Выйти", "Exit", "Ctrl+Q", "—"),
 )

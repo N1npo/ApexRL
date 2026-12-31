@@ -140,6 +140,7 @@ class InputDevices:
         self.axes: dict[int, dict[int, int]] = {}
         self.active: int | None = None
         self.keys: set[int] = set()
+        self.assist_held: set[int] = set()
         self.kb_throttle = 0.0
         self.kb_brake = 0.0
         self.kb_x = 0.0
@@ -155,7 +156,7 @@ class InputDevices:
             if t == pygame.QUIT:
                 actions.append(Action.QUIT)
             elif t == pygame.KEYDOWN:
-                if ev.key == pygame.K_h and ev.key in self.keys:
+                if ev.key in (pygame.K_h, pygame.K_TAB) and ev.key in self.keys:
                     continue
                 self.keys.add(ev.key)
                 if ev.key == pygame.K_q and getattr(ev, "mod", 0) & pygame.KMOD_CTRL:
@@ -165,6 +166,7 @@ class InputDevices:
             elif t == pygame.KEYUP:
                 self.keys.discard(ev.key)
             elif t == pygame.WINDOWFOCUSLOST:
+                self.assist_held.clear()
                 self.keys.clear()                      # KEYUP of keys released outside the window never comes
             elif self.module is None:
                 continue
@@ -178,7 +180,13 @@ class InputDevices:
                     self.axes[ev.instance_id][ev.axis] = ev.value
             elif t == pygame.CONTROLLERBUTTONDOWN:
                 if ev.instance_id in self.pads and ev.button in BUTTON_ACTIONS:
+                    if BUTTON_ACTIONS[ev.button] == Action.ASSIST:
+                        if ev.instance_id in self.assist_held:
+                            continue
+                        self.assist_held.add(ev.instance_id)
                     actions.append(BUTTON_ACTIONS[ev.button])
+            elif t == pygame.CONTROLLERBUTTONUP and ev.button == pygame.CONTROLLER_BUTTON_LEFTSTICK:
+                self.assist_held.discard(ev.instance_id)
         return actions
 
     def _open(self, device_index: int) -> None:
@@ -195,6 +203,7 @@ class InputDevices:
 
     def _close(self, iid: int) -> bool:
         """Forget a pad; True if it was the active one (the session must pause)."""
+        self.assist_held.discard(iid)
         ctrl = self.pads.pop(iid, None)
         self.axes.pop(iid, None)
         if ctrl is None:

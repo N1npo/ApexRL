@@ -123,7 +123,7 @@ class Instruments:
                 tread = pygame.transform.rotozoom(tread, math.degrees(delta), 1)
             panel.blit(tread, tread.get_rect(center=(x, y)), special_flags=pygame.BLEND_PREMULTIPLIED)
 
-    def draw_inputs(self, surface, rect, u, throttle, brake, request=None):
+    def draw_inputs(self, surface, rect, u, throttle, brake, request=None, brake_request=None):
         """Draw rate-limited steering and applied pedal fractions."""
         panel = surface.subsurface(rect)
         w, h = rect.size
@@ -150,6 +150,7 @@ class Instruments:
             if fill:
                 pygame.draw.rect(panel, colour, (inner.x, inner.bottom - fill, inner.w, fill),
                                  border_bottom_left_radius=2, border_bottom_right_radius=2)
-            if label == "THR" and request is not None and request > value:
-                y = inner.bottom - round(inner.h * request)
+            marker = request if label == "THR" else brake_request
+            if marker is not None and marker > value:
+                y = inner.bottom - round(inner.h * marker)
                 pygame.draw.line(panel, _WHITE, (bar.left-2, y), (bar.right+1, y), 2)

@@ -64,6 +64,16 @@ def dev():
     return InputDevices(CFG, use_pad=True, controller=FakeModule)
 
 
+def test_assist_once_per_press(dev):
+    tab = key(pygame.K_TAB)
+    assert dev.handle([tab, tab]) == [Action.ASSIST]
+    assert dev.handle([key(pygame.K_TAB, False), tab]) == [Action.ASSIST]
+    stick = pygame.CONTROLLER_BUTTON_LEFTSTICK
+    up = E(pygame.CONTROLLERBUTTONUP, instance_id=100, button=stick)
+    assert dev.handle([added(), button(stick), button(stick)]) == [Action.ASSIST]
+    assert dev.handle([up, button(stick)]) == [Action.ASSIST]
+
+
 def test_pad_at_rest(dev):
     assert dev.handle([added()]) == []
     assert dev.active == 100

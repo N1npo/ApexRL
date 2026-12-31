@@ -19,6 +19,8 @@ import numpy as np
 
 from racing.physics import CarParams, make_controls
 from racing.physics import state as st
+from racing.physics.abs import AbsState
+from racing.sim.session import advance_with_abs
 from racing.sim import Session, advance, make_session, recover, restart
 from racing.track import Track
 
@@ -84,6 +86,7 @@ class ManualDriving:
         self.present = present
         self.limit = limit
         self.ui_scale = ui_scale
+        self.abs_state = AbsState()
         self.assist = assist
         self.assistance = Assistance()
         self.gt3 = True
@@ -116,6 +119,7 @@ class ManualDriving:
                 self.tyre_marks.clear()
             self.brakes[CAR] = 0.0
             self.assistance = Assistance()
+            self.abs_state = AbsState()
             self.delta = 0.0
             self.u = 0.0
             self.dashboard.reset(self.session, self.params, CAR)
@@ -138,6 +142,7 @@ class ManualDriving:
         elif action == Action.ASSIST:
             self.assist = not self.assist
             self.assistance = Assistance()
+            self.abs_state = AbsState()
 
     # --- loop ---
     def frame(self) -> bool:
@@ -173,10 +178,17 @@ class ManualDriving:
             controls[CAR] = (
                 throttle, cmd.brake, self.delta, -car[st.GEAR] if self.gear_pending else 0.0,
             )
-            self.session, _ = advance(self.track, self.params, self.session, controls, k)
+            if self.assist and cmd.brake > 0:
+                self.session, _, self.abs_state = advance_with_abs(
+                    self.track, self.params, self.session, controls, k, CAR, self.abs_state)
+            else:
+                self.abs_state = AbsState()
+                self.session, _ = advance(self.track, self.params, self.session, controls, k)
             self.tyre_marks.sample(self.session.state, self.session.time[CAR])
+            # GT3 lamps and night spill follow the pedal, including ABS pressure dumps.
             self.brakes[CAR] = cmd.brake
-            self.dashboard.sample(self.session, self.params, CAR, self.u, self.delta, throttle, cmd.brake)
+            brake = self.abs_state.brake(cmd.brake, self.params)
+            self.dashboard.sample(self.session, self.params, CAR, self.u, self.delta, throttle, brake)
             self.gear_pending = False
         if not self.paused:
             self.rt.add(dt_sim, wall_dt)
@@ -198,13 +210,16 @@ class ManualDriving:
         self.hud = hud_model(
             self.track, self.session, CAR, applied.u, applied.throttle, applied.brake,
             self.assist, self.fps, self.rt.ratio(), self.paused,
+            requested_brake=self.brakes[CAR],
+            abs_icon=("hidden" if not self.assist else
+                      "amber" if not self.paused and self.abs_state.amber else "grey"),
             requested_throttle=self.assistance.request,
             esp=("hidden" if not self.assist else
                  "amber" if not self.paused and self.assistance.amber else "grey"),
         )
         if self.dashboard.layout is None:
             draw_hud(self.surface, self.hud, self.ui_scale, self.rcfg, self.text_cache)
-            self.dashboard.draw_headlights(self.headlights, self.hud.esp)
+            self.dashboard.draw_headlights(self.headlights, self.hud.esp, self.hud.abs_icon)
         else:
             self.dashboard.draw(self.art, self.session.state, self.hud, headlights=self.headlights)
         if self.audio is not None:
