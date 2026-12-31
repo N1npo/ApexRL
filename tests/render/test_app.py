@@ -359,7 +359,8 @@ def test_assist_toggle(track):
         app.frame()
     v = float(np.hypot(app.session.state[0, st.VX], app.session.state[0, st.VY]))
     assert app.u == 1.0
-    assert app.delta == pytest.approx(delta_cap(v, P, DCFG), abs=0.01) and app.delta < 0.2
+    assert app.assistance.base == pytest.approx(delta_cap(v, P, DCFG), abs=0.01)
+    assert app.assistance.active and 0 < app.delta < app.assistance.base < 0.2
     inp.press(Action.ASSIST)
     app.frame()
     assert app.delta == pytest.approx(P.delta_max)

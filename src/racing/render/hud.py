@@ -49,6 +49,8 @@ class HudModel:
     assist: str             # "ASSIST ON" / "ASSIST OFF"
     fps: str                # "FPS 60"
     rt: str                 # "RT x1.00"
+    requested_throttle: float | None = None
+    esp: str | None = None  # None for the viewer, hidden / grey / amber for manual driving
 
 
 def _delta(session: Session, car: int) -> float | None:
@@ -75,6 +77,9 @@ def hud_model(
     fps: float,
     rt: float,
     paused: bool,
+    *,
+    requested_throttle: float | None = None,
+    esp: str | None = None,
 ) -> HudModel:
     """HUD content of one car (pure function)."""
     s = session.state[car]
@@ -105,6 +110,8 @@ def hud_model(
         assist="ASSIST ON" if assist else "ASSIST OFF",
         fps=f"FPS {fps:.0f}",
         rt=f"RT x{rt:.2f}",
+        requested_throttle=requested_throttle,
+        esp=esp,
     )
 
 
@@ -170,9 +177,13 @@ def draw_hud(surface, model: HudModel, ui_scale: float, cfg: RenderConfig | None
     x, y = pad, pad
     y = text(f"{model.speed}   {model.gear}", x, y, big) + pad // 2
     # pedals and steering
-    for value, color in ((model.throttle, c.hud_good), (model.brake, c.hud_warn)):
+    for value, color, request in ((model.throttle, c.hud_good, model.requested_throttle),
+                                  (model.brake, c.hud_warn, None)):
         pygame.draw.rect(surface, c.hud_panel, (x, y, bar_w, bar_h))
         pygame.draw.rect(surface, color, (x, y, int(round(bar_w * min(max(value, 0.0), 1.0))), bar_h))
+        if request is not None and request > value:
+            marker = x + min(bar_w - 1, round(bar_w * request))
+            pygame.draw.line(surface, c.hud_text, (marker, y-1), (marker, y+bar_h), 2)
         y += bar_h + pad // 3
     pygame.draw.rect(surface, c.hud_panel, (x, y, bar_w, bar_h))
     mid = x + bar_w // 2

@@ -18,6 +18,7 @@ pygame.init = pygame.mixer.init = pygame.mixer.Sound = forbidden
 sys.modules["racing.render.tyre_audio"] = None
 sys.modules["racing.render.audio"] = None
 sys.modules["racing.render.engine"] = None
+sys.modules["racing.render.assist"] = None
 (root / f"guard-{os.getpid()}").touch()
 
 
