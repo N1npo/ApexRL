@@ -1,6 +1,6 @@
 # <img src="src/racing/render/assets/apexrl.png" width="40" height="40" align="absmiddle" alt=""> ApexRL
 
-[![Version](https://img.shields.io/badge/version-0.4.0-blue)](https://github.com/N1npo/ApexRL/releases) [![pytest (master)](https://github.com/N1npo/ApexRL/actions/workflows/pytest.yml/badge.svg?branch=master)](https://github.com/N1npo/ApexRL/actions/workflows/pytest.yml)
+[![Version](https://img.shields.io/badge/version-0.5.0-blue)](https://github.com/N1npo/ApexRL/releases) [![pytest (master)](https://github.com/N1npo/ApexRL/actions/workflows/pytest.yml/badge.svg?branch=master)](https://github.com/N1npo/ApexRL/actions/workflows/pytest.yml)
 
 ![ApexRL: гоночный автомобиль на лесной трассе с визуализацией лучей и траекторий агента](docs/design/apexrl-banner.png)
 
