@@ -39,12 +39,17 @@ class EngineAudio:
             self.failed = True
 
     def close(self):
-        if self.worker is None or self.worker.pid is None:
+        if self.worker is None or self.worker.pid is None or not self.worker.is_alive():
             return
         self.output.stop.set()
         self.worker.join(timeout=2.)
         if self.worker.is_alive():
             self.worker.terminate()
+            self.worker.join(timeout=1.)
+        if self.worker.is_alive():
+            # SDL may deadlock with its Python callback holding the audio lock.
+            # SIGTERM alone need not stop it on POSIX; reap the isolated worker.
+            self.worker.kill()
             self.worker.join(timeout=1.)
 
     @property

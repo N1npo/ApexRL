@@ -1,4 +1,6 @@
 import multiprocessing as mp
+import os
+import signal
 import time
 from unittest.mock import Mock
 
@@ -111,3 +113,31 @@ def test_worker_shutdown_on_exception(monkeypatch):
             raise ValueError("exit")
     assert not out.worker.is_alive()
     out.close()
+
+
+def _stuck_audio_worker(ready):
+    # Model a POSIX SDL callback deadlock: cooperative stop and SIGTERM fail.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    ready.set()
+    while True:
+        time.sleep(1)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX SIGTERM may be ignored")
+def test_worker_shutdown_when_terminate_does_not_stop_it():
+    ctx = mp.get_context("spawn")
+    out = audio.EngineAudio(CarParams(), .5)
+    out.output = audio._Output(ctx, .5)
+    out.worker = ctx.Process(target=_stuck_audio_worker, args=(out.output.ready,), daemon=True)
+    out.worker.start()
+    try:
+        assert out.output.ready.wait(timeout=10.)
+        out.close()
+        assert not out.worker.is_alive()
+        assert out.worker.exitcode == -signal.SIGKILL
+        out.close()  # Closing a reaped worker is harmless.
+    finally:
+        # Even with a regression, pytest must not hang during process teardown.
+        if out.worker.is_alive():
+            out.worker.kill()
+        out.worker.join(timeout=2.)
