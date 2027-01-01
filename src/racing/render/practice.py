@@ -28,6 +28,22 @@ from .window import Window, enter_fullscreen
 REASON = {"off": "OFF TRACK", "spin": "SPIN", "stop": "STOPPED"}
 
 
+class Software:
+    """The normal path needs no GL modules or display for offscreen tests."""
+    def draw(self, viewer):
+        viewer.draw_world(draw_frame)
+        viewer.draw_overlay()
+
+    def finish_overlay(self, surface):
+        pass
+
+    def present(self):
+        pygame.display.flip()
+
+    def close(self):
+        pass
+
+
 class PracticeViewer:
     def __init__(self, race, names, surface, inputs, track_name, scale=1., night=False):
         self.race, self.names, self.surface, self.inputs = race, names, surface, inputs
@@ -48,7 +64,38 @@ class PracticeViewer:
         self.gt3 = True
         self.fps = 60.
         self.rt = RtMeter()
+        self.output = Software()
+        self.notice = ""
+        self.recovery_time = 0.
         self.reset_view()
+
+    def bind(self, surface):
+        self.surface = surface
+        self.camera = self.dashboard.resize(surface, self.camera, self.race.sessions[self.focus],
+                                            self.race.params, 0, mode_changed=True)
+
+    def enable_gl(self, fullscreen=False, *, mode=pygame.display.set_mode):
+        from .practice_output import open_output
+        self.output = open_output(self, fullscreen, mode)
+
+    def fallback(self, reason):
+        from .practice_output import recover
+        start = time.perf_counter()
+        size = pygame.display.get_window_size() if pygame.display.get_surface() else None
+        self.output.close()
+        self.output = Software()
+        recover(self, reason, size)
+        self.recovery_time += time.perf_counter() - start
+
+    def present(self):
+        try:
+            self.output.present()
+        except (pygame.error, OSError, RuntimeError) as error:
+            if isinstance(self.output, Software):
+                raise
+            self.fallback(error)
+            self.output.draw(self)
+            self.output.present()
 
     def reset_view(self):
         race, i = self.race, self.focus
@@ -71,6 +118,12 @@ class PracticeViewer:
         actions = self.inputs.handle(events)
         if Action.QUIT in actions:
             return False
+        if not isinstance(self.output, Software) and (
+            Action.FULLSCREEN in actions or Action.VIEW in actions
+            or pygame.display.get_window_size() != self.surface.get_size()
+            or any(e.type in (pygame.WINDOWDISPLAYCHANGED, pygame.VIDEORESIZE) for e in events)
+        ):
+            self.fallback("mode")
         for action in actions:
             if action == Action.FULLSCREEN:
                 self.surface = self.window.toggle(self.surface)
@@ -137,6 +190,28 @@ class PracticeViewer:
         dash = self.dashboard
         dash.sample(current, race.params, 0, race.u[i], steer, throttle, actual)
 
+        self.prepare_hud(current, throttle, brake, actual, assist)
+        try:
+            self.output.draw(self)
+        except (pygame.error, OSError, RuntimeError) as error:
+            if isinstance(self.output, Software):
+                raise
+            self.fallback(error)
+            self.output.draw(self)
+        if self.audio is not None:
+            self.audio.update(self.surface, self.paused or bool(race.reasons[i]), car, throttle, actual, dt,
+                              art=self.art, hint=current.hint[0], steer=steer)
+            # Audio may add its device warning to the HUD. Do not replay audio on fallback.
+            try:
+                self.output.finish_overlay(self.surface)
+            except (pygame.error, OSError, RuntimeError) as error:
+                self.fallback(error)
+                self.output.draw(self)
+        return True
+
+    def prepare_hud(self, current, throttle, brake, actual, assist):
+        race, i = self.race, self.focus
+
         def icon(active):
             if i != race.driver:
                 return None
@@ -150,10 +225,17 @@ class PracticeViewer:
                         esp=icon(race.assistance.amber), abs_icon=icon(race.abs_state.amber))
         if i != race.driver:
             hud = replace(hud, assist="AGENT")
-        draw_frame(dash.world, self.art, race, self.camera, race.controls[:, st.STEER],
-                   params=race.params, gt3=self.gt3, brakes=race.controls[:, st.BRAKE], smooth=True,
-                   minimap=dash.layout is None, tyre_marks=self.marks, night=self.night,
-                   headlights=self.headlights, focus=i)
+        self.hud = hud
+
+    def draw_world(self, render):
+        race, dash, i = self.race, self.dashboard, self.focus
+        render(dash.world, self.art, race, self.camera, race.controls[:, st.STEER],
+               params=race.params, gt3=self.gt3, brakes=race.controls[:, st.BRAKE], smooth=True,
+               minimap=dash.layout is None, tyre_marks=self.marks, night=self.night,
+               headlights=self.headlights, focus=i)
+
+    def draw_overlay(self):
+        dash, hud, race, i = self.dashboard, self.hud, self.race, self.focus
         if dash.layout is None:
             draw_hud(self.surface, hud, self.scale, self.cfg, self.cache)
             dash.draw_headlights(self.headlights, hud.esp, hud.abs_icon)
@@ -163,10 +245,17 @@ class PracticeViewer:
         pygame.draw.rect(self.surface, "#ba2532", self.exit, border_radius=4)
         label = self.cache.get(language.label("Exit"), 20, (255, 255, 255))
         self.surface.blit(label, label.get_rect(center=self.exit.center))
-        if self.audio is not None:
-            self.audio.update(self.surface, self.paused or bool(race.reasons[i]), car, throttle, actual, dt,
-                              art=self.art, hint=current.hint[0], steer=steer)
-        return True
+        if self.notice:
+            label = self.cache.get(self.notice, 16, (255, 255, 255))
+            if dash.layout is not None:
+                world = dash.layout.world
+                anchor = (world.right - 10, world.top + 9)
+            else:
+                minimap = pygame.Rect(self.art.minimap(*self.surface.get_size()).rect)
+                anchor = (minimap.right - 2, minimap.bottom + 8)
+            rect = label.get_rect(topright=anchor)
+            self.surface.fill("#111821", rect.inflate(8, 4))
+            self.surface.blit(label, rect)
 
     def table(self):
         race = self.race
@@ -216,15 +305,18 @@ def drive_grid(screen, args, scale, fullscreen, grid, slots, setups):
     human = "Водитель" if language.russian else "Driver"
     names = [f"{s.run} · {s.path.name}" if s else human for s in slots]
     inputs = InputDevices(race.drive, use_pad=not args.no_pad)
+    viewer = None
     try:
         if inputs.module is not None and hasattr(inputs.module, "get_count"):
             for i in range(inputs.module.get_count()):
                 inputs._open(i)
         viewer = PracticeViewer(race, names, screen, inputs, args.track, scale, args.time_of_day == "night")
+        if getattr(args, "practice_gl", False):
+            viewer.enable_gl(fullscreen)
         if fullscreen:
             enter_fullscreen(viewer)
         with engine_output(params) as viewer.audio:
-            present = FramePacer(args.fps, pygame.display.flip)
+            present = FramePacer(args.fps, viewer.present)
             last = time.perf_counter()
             while True:
                 now = time.perf_counter()
@@ -232,6 +324,12 @@ def drive_grid(screen, args, scale, fullscreen, grid, slots, setups):
                     break
                 last = now
                 present()
+                if viewer.recovery_time:
+                    last += viewer.recovery_time
+                    viewer.recovery_time = 0.
+                    present = FramePacer(args.fps, viewer.present)
     finally:
+        if viewer is not None:
+            viewer.output.close()
         for iid in list(inputs.pads):
             inputs._close(iid)

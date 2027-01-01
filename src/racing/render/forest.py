@@ -308,7 +308,8 @@ class Forest(WorldProjection):
         return (0 <= x <= self.width and 0 <= y <= self.height
                 and max(abs(cam.cx), abs(cam.cy))+radius < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M)
 
-    def draw(self, surface, cam):
+    def draw(self, surface, cam, *, project=None):
+        project = project or self._project
         co, si = abs(math.cos(cam.phi)), abs(math.sin(cam.phi))
         dx = (co*cam.W + si*cam.H) / (2*cam.scale)
         dy = (si*cam.W + co*cam.H) / (2*cam.scale)
@@ -321,8 +322,8 @@ class Forest(WorldProjection):
         margin = min(x-dx, y-dy, self.width-x-dx, self.height-y-dy)
         interior = margin+pad >= (2 if pad else FADE+2)
         if self.backdrop is not None and not interior:
-            self._project(surface, cam, dx, dy, -BACKDROP_HALF_SIZE_M, BACKDROP_HALF_SIZE_M, self.backdrop, 1,
-                          abs(cam.cx)+dx < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M
-                          and abs(cam.cy)+dy < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M)
-        self._project(surface, cam, dx, dy, self.left-pad, self.top+pad, self.levels[k], k,
-                      interior and self.backdrop is not None)
+            project(surface, cam, dx, dy, -BACKDROP_HALF_SIZE_M, BACKDROP_HALF_SIZE_M, self.backdrop, 1,
+                    abs(cam.cx)+dx < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M
+                    and abs(cam.cy)+dy < BACKDROP_HALF_SIZE_M-BACKDROP_FILTER_MARGIN_M)
+        project(surface, cam, dx, dy, self.left-pad, self.top+pad, self.levels[k], k,
+                interior and self.backdrop is not None)

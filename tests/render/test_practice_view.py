@@ -98,3 +98,110 @@ def test_outline_without_floating_labels(monkeypatch):
                 pixels = pygame.surfarray.array3d(v.dashboard.world.subsurface(area))
                 color = pygame.Color(draw.PRACTICE_COLORS[0])[:3]
                 assert (pixels == color).all(axis=2).sum() > 25
+
+
+@pytest.mark.parametrize("driver", [False, True])
+def test_practice_update_order(monkeypatch, driver):
+    v = viewer(driver)
+    v.audio = Mock()
+    calls = []
+
+    def trace(obj, name):
+        original = getattr(obj, name)
+
+        def invoke(*args, **kwargs):
+            calls.append(name)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(obj, name, invoke)
+
+    for owner, name in [(v.inputs, "handle"), (v.race, "frame"), (v.marks, "sample"),
+                        (v.dashboard, "sample"), (v, "table"), (v.audio, "update")]:
+        trace(owner, name)
+    v.frame(.05, [])
+    assert calls == ["handle", "frame", "sample", "sample", "table", "update"]
+    assert v.race.steps == 50
+
+
+@pytest.mark.parametrize("stage", ["draw", "present", "mode"])
+def test_failed_output_keeps_race_once(monkeypatch, stage):
+    v = viewer(True)
+    v.audio = Mock()
+    v.race.sessions[1] = replace(v.race.sessions[1], best_lap=np.array([65.]))
+    original = v.race
+    fake = v.output = Mock()
+    monkeypatch.setattr(pygame.display, "get_window_size", lambda: (1280, 720))
+    monkeypatch.setattr(pygame.display, "set_mode", lambda size, flags: pygame.Surface(size))
+    monkeypatch.setattr(pygame.display, "flip", Mock())
+    if stage != "mode":
+        getattr(fake, stage).side_effect = RuntimeError("lost")
+    v.frame(.05, [key(pygame.K_p)] if stage == "mode" else [])
+    v.present()
+    if stage == "mode":
+        v.fallback("mode")
+    fake.close.assert_called_once()
+    state = v.race.state.copy()
+    history = [m.head for m in v.marks.rows]
+    v.output.draw(v)
+    np.testing.assert_array_equal(state, v.race.state)
+    assert history == [m.head for m in v.marks.rows]
+    assert v.race is original and v.race.steps == (0 if stage == "mode" else 50)
+    assert v.race.sessions[1].best_lap[0] == 65 and v.focus == 2
+    v.audio.update.assert_called_once()
+
+
+def test_incompatible_track_does_not_open_gl():
+    v = viewer()
+    mode = Mock()
+    v.enable_gl(mode=mode)
+    mode.assert_not_called()
+    assert v.notice.startswith("CPU")
+
+
+@pytest.mark.parametrize("event", [pygame.VIDEORESIZE, pygame.WINDOWDISPLAYCHANGED, pygame.KEYDOWN])
+def test_gl_mode_change_keeps_telemetry(monkeypatch, event):
+    v = viewer()
+    v.frame(.05, [])
+    telemetry = v.dashboard.telemetry
+    fake = v.output = Mock()
+    size = (1280, 720)
+    restored = pygame.Surface(size)
+    mode = Mock(return_value=restored)
+    monkeypatch.setattr(pygame.display, "get_window_size", lambda: size)
+    monkeypatch.setattr(pygame.display, "set_mode", mode)
+    action = key(pygame.K_v) if event == pygame.KEYDOWN else pygame.event.Event(event)
+    v.frame(.05, [action])
+    v.frame(.05, [])
+    fake.close.assert_called_once()
+    mode.assert_called_once()
+    assert v.dashboard.surface is restored and v.dashboard.telemetry is telemetry
+    assert v.gt3 == (event != pygame.KEYDOWN)
+    assert v.race.steps == 150
+
+
+@pytest.mark.parametrize("size", [(1600, 900), (800, 500)])
+@pytest.mark.parametrize("notice", ["OpenGL", "CPU · режим окна или вида", "CPU · нет зависимости", "CPU · ошибка OpenGL"])
+def test_backend_notice_right(size, notice):
+    v = viewer()
+    v.bind(pygame.Surface(size))
+    v.frame(0, [])
+    v.hud = replace(v.hud, flags=("OFF TRACK", "INVALID", "PAUSED"))
+    v.output.draw(v)
+    before = pygame.surfarray.array3d(v.surface)
+    v.notice = notice
+    v.output.draw(v)
+    after = pygame.surfarray.array3d(v.surface)
+    xs, ys = np.where(np.any(before != after, axis=2))
+    assert len(xs) > 0
+    if v.dashboard.layout is not None:
+        world = v.dashboard.layout.world
+        assert xs.min() > world.centerx
+        assert xs.max() < world.right
+        assert ys.min() >= world.top
+        assert ys.max() < world.top + 40
+    else:
+        minimap = pygame.Rect(v.art.minimap(*size).rect)
+        assert xs.min() > size[0] // 2
+        assert xs.max() < size[0]
+        assert ys.min() >= minimap.bottom
+        assert ys.max() < minimap.bottom + 40

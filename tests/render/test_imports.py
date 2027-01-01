@@ -49,3 +49,31 @@ from racing.track import circle
 TrackArt(circle())
 """
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_cpu_env_and_training_do_not_probe_gl():
+    code = """
+import sys
+import importlib.util
+import pygame
+class Block:
+    def find_spec(self, name, *args):
+        if name in ('racing.render.practice_gl', 'racing.render.gl_context', 'OpenGL'):
+            raise AssertionError(name)
+sys.meta_path.insert(0, Block())
+def forbidden(*args, **kwargs):
+    raise AssertionError("unexpected display")
+pygame.display.set_mode = forbidden
+from racing.render.practice import PracticeViewer
+from racing.env import RaceEnv
+from racing.track import circle
+from racing.physics import CarParams
+for mode in (None, 'rgb_array'):
+    with RaceEnv(circle(), CarParams(), render_mode=mode) as env:
+        env.reset(seed=5)
+        if mode:
+            assert env.render().ndim == 3
+if importlib.util.find_spec("stable_baselines3"):
+    from racing.train import eval, run, watch
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)

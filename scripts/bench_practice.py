@@ -25,14 +25,14 @@ from scripts.runtime_input import RUN, CHECKPOINT
 from scripts.runtime_report import Timers, summarize
 
 
-def display():
+def display(size=(1600, 900), flags=0):
     dpi.enable_dpi_awareness()
     pygame.display.init()
     pygame.font.init()
     user = ctypes.windll.user32
     if pygame.display.get_driver() != "windows":
         raise RuntimeError("Requires a Windows desktop")
-    screen = pygame.display.set_mode((1600, 900), pygame.HIDDEN)
+    screen = pygame.display.set_mode(size, flags | pygame.HIDDEN)
     pygame.display.set_caption("ApexRL | Practice benchmark")
     hwnd = pygame.display.get_wm_info()["window"]
     # WS_EX_NOACTIVATE also prevents activation on subsequent SDL updates.
@@ -68,7 +68,7 @@ def steering(race):
     return Command(min(1., max(0., 18 - v)), min(.3, max(0., v - 18)), max(-1., min(1., target)))
 
 
-def measure(screen, run, n, driver, seconds):
+def build(screen, run, n, driver):
     cfg = run.env_cfg
     solo = n == 1
     scale = dpi.ui_scale()
@@ -92,6 +92,15 @@ def measure(screen, run, n, driver, seconds):
         v.camera = toggle_mode(v.camera)
     if not v.art.forest:
         raise RuntimeError("No scenery")
+    return v, [CHECKPOINT] if solo else files
+
+
+def measure(screen, run, n, driver, seconds):
+    v, files = build(screen, run, n, driver)
+    cfg = run.env_cfg
+    solo = n == 1
+    if not solo:
+        race = v.race
     rows = []
     present = FramePacer(60, pygame.display.flip)
     with Timers() as timer:
