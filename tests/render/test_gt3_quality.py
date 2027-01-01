@@ -89,8 +89,8 @@ def errors(frames):
 
 
 # Legacy E at 4953d93, in RGB units over the fixed square for each series.
-# Legacy rasterizer measured against the black-tail ApexRL livery.
-BASELINE = {20: 2.010489, 80: 4.943405, 160: 5.163775, None: 1.690155}
+# Legacy rasterizer measured against the original GT3 livery.
+BASELINE = {20: 2.470636, 80: 6.058347, 160: 6.287349, None: 2.212521}
 
 
 def test_d1():

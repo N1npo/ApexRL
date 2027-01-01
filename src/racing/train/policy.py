@@ -70,8 +70,6 @@ def resolve_checkpoint(run_dir: Path, checkpoint: str = "best") -> Path:
 
 def load_run(run_dir, checkpoint: str = "best", device: str = "cpu") -> LoadedRun:
     """The model of a run's checkpoint on ``device`` with the run's track, car and environment config."""
-    from stable_baselines3 import PPO
-
     run_dir = Path(run_dir)
     cfg_file = run_dir / "config.json"
     if not cfg_file.is_file():
@@ -79,13 +77,7 @@ def load_run(run_dir, checkpoint: str = "best", device: str = "cpu") -> LoadedRu
     raw = json.loads(cfg_file.read_text(encoding="utf-8"))
     train_cfg, env_cfg, params = from_dict(raw)
     path = resolve_checkpoint(run_dir, checkpoint)
-    model = PPO.load(path, device=device)
-    n_actions = model.action_space.shape[0]
-    if model.action_space.shape != (ACTION_DIM,):
-        raise ValueError(
-            f"{path.name} has {n_actions} actions, the environment expects {ACTION_DIM} (steer, pedal); "
-            "the run was trained with separate throttle and brake: retrain the run"
-        )
+    model = load_ppo(path, device)
     return LoadedRun(
         model=model, track=make_track_by_name(train_cfg.track), params=params, env_cfg=env_cfg,
         train_cfg=train_cfg, checkpoint=path, reference_lap=raw.get("reference_lap"), name=run_dir.name,
@@ -100,3 +92,17 @@ def as_policy(model) -> Callable[[np.ndarray], np.ndarray]:
         return np.clip(action, -1.0, 1.0)
 
     return policy
+
+
+def load_ppo(path: Path, device: str = "cpu"):
+    """Load exactly this file without resolving aliases or building a track."""
+    from stable_baselines3 import PPO
+
+    model = PPO.load(path, device=device)
+    n_actions = model.action_space.shape[0]
+    if model.action_space.shape != (ACTION_DIM,):
+        raise ValueError(
+            f"{path.name} has {n_actions} actions, the environment expects {ACTION_DIM} (steer, pedal); "
+            "the run was trained with separate throttle and brake: retrain the run"
+        )
+    return model

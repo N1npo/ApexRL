@@ -168,7 +168,7 @@ def advance(track: Track, params: CarParams, session: Session, controls, k: int)
     if k < 1:
         raise ValueError(f"k must be >= 1, got {k}")
     state = step_n(session.state, controls, params, session.dt, k)
-    return _finish_advance(track, params, session, state, k)
+    return finish_advance(track, params, session, state, k)
 
 
 def advance_with_abs(track, params, session, controls, k, car, history):
@@ -176,11 +176,11 @@ def advance_with_abs(track, params, session, controls, k, car, history):
     from racing.physics.dynamics import step_n_abs
 
     state, history = step_n_abs(session.state, controls, params, session.dt, k, car, history)
-    result, events = _finish_advance(track, params, session, state, k)
+    result, events = finish_advance(track, params, session, state, k)
     return result, events, history
 
 
-def _finish_advance(track, params, session, state, k):
+def finish_advance(track, params, session, state, k):
     """Localize and account for timing once for the whole frame."""
     dt = session.dt
     f = _arrays(session)

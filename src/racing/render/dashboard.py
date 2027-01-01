@@ -185,13 +185,16 @@ class Dashboard:
         self.sample(session, params, car, 0, 0, 0, 0)
 
     def draw(self, art, state, hud: HudModel, *, headlights=False, inputs=None, tyre_delta=None, alpha=1.0,
-             telemetry_offset=0.0, **viewer):
+             telemetry_offset=0.0, focus=None, **viewer):
         from .draw import draw_dashboard_map
 
         panel = self.layout
         self.chrome.draw(self.surface, hud, self.track_name, with_exit=self.with_exit, **viewer)
         self.draw_headlights(headlights, hud.esp, hud.abs_icon)
-        draw_dashboard_map(self.surface, panel.track, art, state)
+        if focus is None:
+            draw_dashboard_map(self.surface, panel.track, art, state)
+        else:
+            draw_dashboard_map(self.surface, panel.track, art, state, focus=focus)
         r = self.readings
         self.instruments.draw_tyres(self.surface, panel.tyres, r.slip, r.delta if tyre_delta is None else tyre_delta)
         if inputs is None:

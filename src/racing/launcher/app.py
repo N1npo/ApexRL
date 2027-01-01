@@ -15,6 +15,7 @@ from racing.render.window import set_app_icon
 
 from .catalog import TRACKS, arguments, available, catalog
 from .job import TAGS, Job
+from . import roster
 from .strings import LABELS
 from .view import (
     BG,
@@ -109,6 +110,10 @@ class Launcher(View):
         if self.logo:
             self.logo = pygame.transform.smoothscale(self.logo, (48, 48))
         self.banner = cover(ASSETS / "apexrl-banner.png")
+        self.slots = []
+        self.setups = []
+        self.grid_error = ""
+        self.form["practice_track"] = "technical"
         self.models = {}
         self.broken = []
         self.refresh()
@@ -132,13 +137,51 @@ class Launcher(View):
             self.models = {}
             self.error = "folder_error"
             return
-        if not self.source and self.models:
+        if self.page != "practice" and not self.source and self.models:
             self.source = next(iter(self.models.values()))[0]
-        if self.source and self.source not in self.paths():
+        if self.page != "practice" and self.source and self.source not in self.paths():
             self.error, self.detail = "missing", str(self.source)
             self.source = None
 
         self.sync_track()
+        if self.page == "practice":
+            if not self.slots and self.models:
+                self.slots = [None, self.default_agent()]
+                self.suggest_track()
+            self.check_grid()
+
+    def default_agent(self):
+        run = next(iter(self.models))
+        return roster.Slot(run, self.models[run][0])
+
+    def suggest_track(self):
+        first = next((s for s in self.slots if s), None)
+        if first:
+            track = self.metadata.get(first.run, (None,))[0]
+            if track in TRACKS:
+                self.form["practice_track"] = track
+
+    def check_grid(self):
+        self.setups, self.grid_error = [], ""
+        if self.rl and roster.valid(self.slots):
+            try:
+                self.setups = roster.inspect_slots(self.root, self.slots)
+            except Exception as exc:
+                self.grid_error = str(exc)
+
+    def change_slot(self, index, slot):
+        first = next((s for s in self.slots if s), None)
+        if slot == "remove":
+            self.slots.pop(index)
+        elif index == len(self.slots):
+            if index >= 4 or slot is None and None in self.slots:
+                return
+            self.slots.append(slot)
+        else:
+            self.slots[index] = slot
+        if first != next((s for s in self.slots if s), None):
+            self.suggest_track()
+        self.check_grid()
 
     def sync_track(self):
         name = self.current_run()
@@ -177,6 +220,7 @@ class Launcher(View):
         preferences.save(data)
         if data["runs"] != self.settings["runs"]:
             self.source = None
+            self.slots.clear()
         self.settings = data
         self.navigate("train")
 
@@ -196,6 +240,13 @@ class Launcher(View):
             return
         if not self.rl:
             self.error = "rl"
+            return
+        if self.page == "practice":
+            if self.setups:
+                self.loading = self.executor.submit(roster.load_grid, self.root, tuple(self.slots),
+                                                    f["practice_track"], tuple(self.setups))
+            else:
+                self.error, self.detail = "grid_error", self.grid_error
             return
         if self.page == "demo" or self.resume:
             if not self.source or not any(self.source in files for files in catalog(self.root)[0].values()):
@@ -232,13 +283,19 @@ class Launcher(View):
         pygame.key.set_repeat()
         try:
             period = self.form["time_of_day"]
-            args = parse_args(["--track", self.form["track"], "--size", self.form["size"],
+            practice = self.page == "practice"
+            track = self.form["practice_track" if practice else "track"]
+            args = parse_args(["--track", track, "--size", self.form["size"],
                                "--time-of-day", period])
             screen = pygame.display.set_mode(args.size, pygame.RESIZABLE)
             if period != self.settings["time_of_day"]:
                 preferences.save({"time_of_day": period})
                 self.settings["time_of_day"] = period
-            if demo:
+            if practice:
+                from racing.render.practice import drive_grid
+
+                drive_grid(screen, args, dpi.ui_scale(), self.form["fullscreen"], demo, self.slots, self.setups)
+            elif demo:
                 watch, options, run = demo
                 options.time_of_day = period
                 watch.watch(screen, options, run, dpi.ui_scale(), self.form["fullscreen"], True)
@@ -265,8 +322,11 @@ class Launcher(View):
             future, self.loading = self.loading, None
             try:
                 demo = future.result()
-            except Exception:
-                self.error, self.detail = "incompatible", str(self.source)
+            except Exception as exc:
+                if self.page == "practice":
+                    self.error, self.detail = "grid_error", str(exc)
+                else:
+                    self.error, self.detail = "incompatible", str(self.source)
             else:
                 self.session(demo)
 
@@ -315,7 +375,11 @@ class Launcher(View):
 
     def pick(self, key, value):
         self.popup = None
-        if key == "model":
+        if self.page == "practice" and key in ("run", "model"):
+            old = self.slots[self.slot_index]
+            slot = roster.Slot(value, self.models[value][0]) if key == "run" else roster.Slot(old.run, value)
+            self.change_slot(self.slot_index, slot)
+        elif key == "model":
             self.source = value
         elif key == "log":
             return
@@ -469,6 +533,9 @@ class Launcher(View):
         for i, value in enumerate(values[self.offset : self.offset + rows]):
             r = pygame.Rect(x + 7, top + 46 + i * 42, width - 14, 40)
             selected = not log and (value == self.source or self.source in self.models.get(value, ()))
+            if self.page == "practice" and not log:
+                slot = self.slots[self.slot_index]
+                selected = value in (slot.path, slot.run)
             if selected or r.collidepoint(self.mouse):
                 self.box(r, "#34373d", None, 4)
             if selected:
@@ -512,10 +579,11 @@ class Launcher(View):
             self.canvas.blit(self.logo, (26, 10))
         self.text("ApexRL", 83, 34, 24, bold=True)
         for key, x, w in (
-            ("train", 212, 148),
-            ("demo", 373, 166),
-            ("drive", 552, 218),
-            ("settings", 783, 157),
+            ("train", 198, 122),
+            ("demo", 325, 142),
+            ("drive", 472, 192),
+            ("practice", 669, 213),
+            ("settings", 887, 133),
         ):
             self.text(t(key), x + w // 2, 34, 18, TEXT if key == self.page else DIM, True, w, True)
             if self.page == key:
@@ -561,10 +629,72 @@ class Launcher(View):
             )
             self.text(t("loading") if self.loading else subtitle, 56, 191, 16, DIM)
 
+    def slot_menu(self, i, key):
+        self.slot_index = i
+        slot = self.slots[i]
+        self.choose(key, self.models if key == "run" else self.models.get(slot.run, ()))
+        self.menu_y = 320 + i * 54
+        selected = slot.run if key == "run" else slot.path
+        self.offset = 0
+        if selected in self.popup[1]:
+            self.scroll(self.popup[1].index(selected) - 3)
+
+    def practice_form(self):
+        from racing.render.draw import PRACTICE_COLORS
+
+        t = self.tr
+        self.title(829, 282, t("grid_setup"))
+        self.button((829, 607, 172, 39), t("refresh"), self.refresh)
+        self.text(t("trust"), 829, 678, 16, DIM, width=395)
+        if not self.rl:
+            self.title(65, 305, t("rl"))
+            self.text('python -m pip install -e ".[rl]"', 65, 372, 22, BLUE)
+            self.button((65, 440, 285, 46), t("drive"), lambda: self.navigate("drive"))
+            return
+        if not self.models:
+            self.text(t("empty"), 65, 311, color=BLUE)
+            self.button((65, 370, 285, 46), t("train"), lambda: self.navigate("train"))
+            return
+        for i, slot in enumerate(self.slots):
+            y = 269 + 54 * i
+            self.text(str(i+1), 66, y+20, 20, PRACTICE_COLORS[i], True)
+            if slot is None:
+                self.text(t("driver"), 112, y+20)
+            else:
+                self.button((100, y, 315, 41), slot.run, lambda j=i: self.slot_menu(j, "run"))
+                self.button((425, y, 253, 41), slot.path.name, lambda j=i: self.slot_menu(j, "model"))
+            self.button((692, y, 47, 41), "×", lambda j=i: self.change_slot(j, "remove"))
+        n = len(self.slots)
+        if n < 4:
+            y = 269 + n * 54
+            self.button((100, y, 180, 41), t("add_agent"), lambda: self.change_slot(n, self.default_agent()))
+            if None not in self.slots:
+                self.button((290, y, 180, 41), t("add_driver"), lambda: self.change_slot(n, None))
+        self.field(493, "practice_track", TRACKS, label="track")
+        self.field(547, "time_of_day", preferences.TIMES)
+        self.text(t("grid_help"), 68, 614, 16, DIM)
+        self.button((66, 646, 280, 50), t("grid_start"), self.launch if self.setups else None, primary=True)
+        if self.grid_error and not self.error:
+            self.text(self.grid_error, 65, 747, 17, "#ff9999", width=1170)
+        diff = roster.differences(self.setups, self.form["practice_track"])
+        if diff:
+            self.text(t("grid_diff"), 829, 322, 17, "#ffb976", True)
+        for i, setup in enumerate(self.setups):
+            if setup:
+                y = 362 + 59 * i
+                self.text(f"{i+1}   {t(setup.track)}   ·   brake_gain {setup.cfg.brake_gain:g}",
+                          829, y, 17, PRACTICE_COLORS[i], True, 395)
+                extra = "  ".join(f"{key} {getattr(setup.cfg, key):g}" for key in diff
+                                 if key not in ("track", "brake_gain"))
+                self.text(extra, 829, y+23, 15, DIM, width=395)
+
     def forms(self):
         t = self.tr
         self.box((30, 246, 750, 476))
         self.box((798, 246, 452, 476))
+        if self.page == "practice":
+            self.practice_form()
+            return
         if self.page == "drive":
             self.controls()
         else:
