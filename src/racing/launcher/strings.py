@@ -1,6 +1,15 @@
 """Paired labels keep translations and format fields together."""
 
 LABELS = {
+    "practice": ("Заезд с призраками", "Ghost practice"),
+    "driver": ("Водитель", "Driver"),
+    "add_agent": ("+ Агент", "+ Agent"),
+    "add_driver": ("+ Водитель", "+ Driver"),
+    "grid_start": ("Начать заезд", "Start practice"),
+    "grid_help": ("2–4 машины  ·  1–4 камера  ·  Enter рестарт", "2–4 cars  ·  1–4 camera  ·  Enter restart"),
+    "grid_diff": ("Настройки различаются", "Different settings"),
+    "grid_setup": ("Трасса обучения и тормоза", "Training track and brakes"),
+    "grid_error": ("Проверьте состав", "Check lineup"),
     "engine_enabled": ("Звук", "Sound"),
     "engine_volume": ("Двигатель", "Engine"),
     "tyre_volume": ("Шины", "Tyres"),

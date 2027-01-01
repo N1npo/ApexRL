@@ -8,7 +8,8 @@ environment's ``rgb_array``.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from functools import lru_cache
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pygame
@@ -18,7 +19,7 @@ from racing.physics import state as st
 from racing.sim import Session
 from racing.track import Track, edges, pose_at
 
-from .camera import Camera, world_to_screen
+from .camera import Camera, screen_to_world, world_to_screen
 from .config import Color, RenderConfig
 from .gt3 import GT3
 
@@ -357,16 +358,92 @@ def draw_cars(surface, cam: Camera, state: np.ndarray, params: CarParams, cfg: R
             pygame.draw.polygon(surface, wheel_color(float(ratio[i, w]), cfg), _screen(cam, wheels[i, w]))
 
 
-def draw_minimap(surface, art: TrackArt, state: np.ndarray) -> None:
+PRACTICE_COLORS = ("#ff7765", "#58d8ff", "#ffda58", "#99f2ae")
+
+
+@lru_cache(maxsize=32)
+def _marker(i, radius):
+    size = 2 * radius + 4
+    image = pygame.Surface((size, size), pygame.SRCALPHA)
+    center = image.get_rect().center
+    pygame.draw.circle(image, "#141922", center, radius + 1)
+    pygame.draw.circle(image, PRACTICE_COLORS[i], center, radius)
+    text = pygame.font.Font(None, radius * 2).render(str(i + 1), True, "#11141a")
+    image.blit(text, text.get_rect(center=center))
+    return image
+
+
+def _number(surface, pos, i, radius):
+    image = _marker(i, radius)
+    surface.blit(image, image.get_rect(center=pos))
+
+
+def _order(state, focus):
+    return [i for i in range(len(state)) if i != focus] + [focus]
+
+
+def _grid(surface, cam, art, state, p, steer, brakes, gt3, focus, headlights, night):
+    length = art.cfg.body_length * cam.scale
+    nose = (p.a - p.b + art.cfg.body_length) / 2
+    for i in _order(state, focus):
+        # Fully covered ghosts need no sprite or outline.
+        if i != focus and np.array_equal(state[i, :3], state[focus, :3]):
+            continue
+        car = state[i:i+1]
+        x, y = world_to_screen(cam, *car[0, :2])
+        radius = max(10, int(length * .8) + 3)
+        area = pygame.Rect(0, 0, 2 * radius, 2 * radius)
+        area.center = round(x), round(y)
+        area = area.clip(surface.get_clip())
+        if not area:
+            continue
+        # Render only the small rotated sprite. GT3 uses premultiplied alpha,
+        # diagnostic polygons are opaque, so both can share the same composite.
+        size = (radius * 2, radius * 2)
+        center = (round(x), round(y))
+        origin = center[0] - radius, center[1] - radius
+        cx, cy = screen_to_world(cam, *center)
+        local = replace(cam, cx=cx, cy=cy, W=size[0], H=size[1])
+        tile = pygame.Surface(size, pygame.SRCALPHA)
+        lights = headlights and i == focus
+        if not (gt3 and length >= art.cfg.min_car_px and art.gt3.draw(
+                tile, local, car, p, length, brakes[i:i+1], smooth=True, headlights=lights)):
+            draw_cars(tile, local, car, p, art.cfg, steer[i:i+1])
+            if lights or night or brakes[i]:
+                from .lighting import diagnostic_lamps
+                diagnostic_lamps(tile, local, car[0], nose, art.cfg, lights, brakes[i] > 0)
+
+        color = pygame.Color(PRACTICE_COLORS[i])
+        width = max(2, min(4, round(length / 32)))
+        # Grow the silhouette in screen pixels. Leave a dark keyline for daylight.
+        mask = pygame.mask.from_surface(tile, 110)
+        layer = pygame.Surface(size, pygame.SRCALPHA)
+        for thickness, ink in ((width + 1, "#161c27"), (width, color)):
+            shape = mask.to_surface(setcolor=ink, unsetcolor=None)
+            diagonal = round(thickness * .707)
+            for dx, dy in ((thickness, 0), (0, thickness), (diagonal, diagonal), (diagonal, -diagonal)):
+                layer.blit(shape, (dx, dy))
+                layer.blit(shape, (-dx, -dy))
+        layer.blit(tile, (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
+        if i != focus:
+            layer.set_alpha(128)
+        surface.blit(layer, origin)
+
+
+def draw_minimap(surface, art: TrackArt, state: np.ndarray, focus=None) -> None:
     c = art.cfg
     mm = art.minimap(*surface.get_size())
     surface.blit(mm.surface, mm.rect[:2])
     sx, sy = mm.to_screen(state[:, st.X], state[:, st.Y])
+    if focus is not None:
+        for i in _order(state, focus):
+            _number(surface, (round(sx[i]), round(sy[i])), i, 7)
+        return
     for i in range(state.shape[0]):
         pygame.draw.circle(surface, c.car_colors[i % len(c.car_colors)], (float(sx[i]), float(sy[i])), c.minimap_marker_px)
 
 
-def draw_dashboard_map(surface: pygame.Surface, rect: pygame.Rect, art: TrackArt, state: np.ndarray) -> None:
+def draw_dashboard_map(surface: pygame.Surface, rect: pygame.Rect, art: TrackArt, state: np.ndarray, focus=None) -> None:
     """Draw the track inside the content bounds, with car zero on top."""
     if rect.width <= 0 or rect.height <= 0:
         return
@@ -375,6 +452,10 @@ def draw_dashboard_map(surface: pygame.Surface, rect: pygame.Rect, art: TrackArt
     panel.blit(mm.surface, (0, 0))
     sx, sy = mm.to_screen(state[:, st.X], state[:, st.Y])
     radius = max(2, round(min(rect.size) / 23))
+    if focus is not None:
+        for i in _order(state, focus):
+            _number(panel, (round(sx[i]), round(sy[i])), i, max(6, radius))
+        return
     for i in reversed(range(len(state))):
         center = (round(sx[i]), round(sy[i]))
         if i == 0:
@@ -400,6 +481,7 @@ def draw_frame(
     tyre_marks=None,
     night=False,
     headlights=False,
+    focus=None,
 ) -> None:
     """Paint one frame: background, track, cars (``steer`` (N,) rad turns the front wheels), minimap.
 
@@ -411,22 +493,28 @@ def draw_frame(
     if not (smooth and art.covers(camera)):
         surface.fill(art.cfg.background)
     draw_track(surface, art, camera, clip=clip, smooth=smooth, tyre_marks=tyre_marks)
+    selected = focus or 0
     if night or headlights:
         if art.lighting is None or art.lighting.night != night:
             from .lighting import Lighting
             art.lighting = Lighting(art, night)
         nose = (p.a - p.b + art.cfg.body_length) / 2
-        art.lighting.draw(surface, camera, session.state[0], nose, headlights)
-        braking = brakes is not None and brakes[0] > 0
+        art.lighting.draw(surface, camera, session.state[selected], nose, headlights)
+        braking = brakes is not None and brakes[selected] > 0
         if night and braking:
-            art.lighting.draw_brake_spill(surface, camera, session.state[0], nose - art.cfg.body_length)
+            art.lighting.draw_brake_spill(surface, camera, session.state[selected], nose - art.cfg.body_length)
+    if focus is not None:
+        _grid(surface, camera, art, session.state, p, steer, brakes, gt3, focus, headlights, night)
+        if minimap:
+            draw_minimap(surface, art, session.state, focus)
+        return
     length = art.cfg.body_length * camera.scale
     if not (gt3 and length >= art.cfg.min_car_px
             and art.gt3.draw(surface, camera, session.state, p, length, brakes, smooth=smooth, headlights=headlights)):
         draw_cars(surface, camera, session.state, p, art.cfg, steer)
         if headlights or night:
             from .lighting import diagnostic_lamps
-            diagnostic_lamps(surface, camera, session.state[0], nose, art.cfg, headlights, braking)
+            diagnostic_lamps(surface, camera, session.state[selected], nose, art.cfg, headlights, braking)
     if minimap:
         draw_minimap(surface, art, session.state)
 

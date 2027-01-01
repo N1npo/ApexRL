@@ -236,3 +236,42 @@ class TyreMarks:
         surface.blit(self.layer, dirty, dirty, special_flags=pygame.BLEND_ALPHA_SDL2)
         if not self.cv:
             self.layer.fill(0, dirty)
+
+
+class GridMarks:
+    """One bounded history per slot, all on the same simulation timeline."""
+
+    def __init__(self, race):
+        self.rows = [TyreMarks(race.params) for _ in race.sessions]
+        self.groups = [0] * len(self.rows)
+
+    def sample(self, race):
+        # Histories can split, never merge. Keep recording every slot so a
+        # divergence or local recovery can reveal its own full history.
+        seen = {}
+        for i, marks in enumerate(self.rows):
+            key = self.groups[i], race.state[i].tobytes(), bool(race.reasons[i]), i in race.restored
+            self.groups[i] = seen.setdefault(key, i)
+            if i in race.restored:
+                marks.disconnect()
+            strength = np.zeros(4) if race.reasons[i] else None
+            marks.sample(race.state[i:i+1], race.steps * race.dt, strength)
+
+    def clear(self):
+        self.groups = [0] * len(self.rows)
+        for marks in self.rows:
+            marks.clear()
+
+    def draw(self, surface, cam, wheel_width, ground):
+        radius = .5 * np.hypot(cam.W, cam.H) / cam.scale + wheel_width + 1
+        for i, group in enumerate(self.groups):
+            marks = self.rows[i]
+            if i != group or not marks.count and marks.tip is None:
+                continue
+            if marks.tip is None and marks.head >= marks.count:
+                # A distant participant may have no segments in this viewport.
+                left, top, right, bottom = marks.bounds[:, marks.head-marks.count:marks.head]
+                if not ((left <= cam.cx + radius) & (right >= cam.cx - radius)
+                        & (top <= -cam.cy + radius) & (bottom >= -cam.cy - radius)).any():
+                    continue
+            marks.draw(surface, cam, wheel_width, ground)

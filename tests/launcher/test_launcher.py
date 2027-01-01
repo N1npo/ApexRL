@@ -201,9 +201,14 @@ pygame.display.set_mode((1280,800))
 shell=app.Launcher()
 assert not shell.rl and 'racing.train' not in sys.modules
 shell.draw()
+shell.navigate('drive')
+shell.form['track'] = 'circle'
+pygame.event.post(pygame.event.Event(pygame.QUIT))
+shell.launch()
+assert not shell.error and 'racing.train' not in sys.modules
 """,
         ],
-        env=dict(os.environ, APPDATA=str(tmp_path), SDL_VIDEODRIVER="dummy"),
+        env=dict(os.environ, APPDATA=str(tmp_path), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy"),
         check=True,
     )
 
@@ -386,3 +391,83 @@ def test_old_muted_preferences(ui):
     assert preferences.read()["tyre_volume"] == 0
     preferences.save(dict(engine_volume=35, tyre_volume=True))
     assert preferences.read()["tyre_volume"] == 35
+
+
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_practice_form(ui, locale, monkeypatch):
+    ui.change_language(locale)
+    ui.navigate("practice")
+    ui.draw()
+    assert not ui.setups
+    ui.rl = False
+    ui.draw()
+    ui.launch()
+    assert ui.error == "rl"
+    pytest.importorskip("racing.train")
+    from racing.train.config import TrainConfig, EnvConfig, CarParams, to_json
+    from racing.track import circle
+    from racing.render.practice import PracticeViewer
+
+    ui.rl = True
+    for name in ("technical", "circle"):
+        folder = ui.root / name
+        (folder / "checkpoints").mkdir(parents=True)
+        (folder / "config.json").write_text(to_json(TrainConfig(track=name), EnvConfig(), CarParams()))
+        (folder / "best.zip").touch()
+        (folder / "checkpoints" / "final.zip").touch()
+    ui.navigate("practice")
+    ui.change_slot(0, "remove")
+    ui.slot_menu(0, "run")
+    ui.pick("run", "circle")
+    assert ui.form["practice_track"] == "circle"
+    ui.change_slot(1, ui.default_agent())
+    ui.slot_menu(1, "run")
+    ui.pick("run", "circle")
+    ui.slot_menu(1, "model")
+    ui.draw()
+    ui.pick("model", ui.models["circle"][1])
+    assert ui.slots[1].path.name == "final.zip"
+    ui.change_slot(2, None)
+    ui.change_slot(3, ui.default_agent())
+    ui.change_slot(4, ui.default_agent())
+    ui.pick("practice_track", "technical")
+    ui.draw()
+    assert len(ui.setups) == 4 and "track" in app.roster.differences(ui.setups, "technical")
+    ui.change_slot(3, "remove")
+    ui.pick("practice_track", "circle")
+    ui.pick("time_of_day", "night")
+    saved = ui.slots.copy()
+    calls = []
+
+    def load(*args):
+        if not calls:
+            raise ValueError("#2 final.zip")
+        return circle(), CarParams(), [lambda obs: [[0, 0]], lambda obs: [[0, 0]], None]
+
+    def frame(self, elapsed, events):
+        assert self.night and self.surface.get_size() == (1600, 900)
+        assert self.race.laps == [0, 0, 0]
+        self.race.laps[1] = 1
+        assert self.audio is None
+        calls.append(self.focus)
+        return False
+
+    preferences.save({"engine_enabled": False})
+    monkeypatch.setattr(PracticeViewer, "frame", frame)
+    monkeypatch.setattr(app.roster, "load_grid", load)
+    ui.launch()
+    with pytest.raises(ValueError):
+        ui.loading.result()
+    ui.tick()
+    assert "#2 final.zip" in ui.detail
+    calls.append("ready")
+    for _ in range(2):
+        ui.launch()
+        future = ui.loading
+        ui.launch()
+        assert future is ui.loading
+        future.result()
+        ui.tick()
+        assert ui.page == "practice" and ui.slots == saved and not ui.error
+        assert pygame.display.get_window_size() == (1280, 800)
+    assert calls == ["ready", 2, 2]
