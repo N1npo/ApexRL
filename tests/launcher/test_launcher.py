@@ -436,6 +436,12 @@ def test_practice_form(ui, locale, monkeypatch):
     ui.change_slot(3, "remove")
     ui.pick("practice_track", "circle")
     ui.pick("time_of_day", "night")
+    ui.draw()
+    assert not any(rect.collidepoint(330, 619) for rect, _ in ui.buttons)
+    assert not ui.practice_gl
+    ui.mouse = (500, 663)
+    ui.event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1))
+    assert ui.practice_gl
     saved = ui.slots.copy()
     calls = []
 
@@ -445,7 +451,8 @@ def test_practice_form(ui, locale, monkeypatch):
         return circle(), CarParams(), [lambda obs: [[0, 0]], lambda obs: [[0, 0]], None]
 
     def frame(self, elapsed, events):
-        assert self.night and self.surface.get_size() == (1600, 900)
+        assert self.notice.startswith("CPU") == (len(calls) == 1)
+        assert self.night and self.surface.get_size() == tuple(map(int, ui.form["size"].split("x")))
         assert self.race.laps == [0, 0, 0]
         self.race.laps[1] = 1
         assert self.audio is None
@@ -461,13 +468,38 @@ def test_practice_form(ui, locale, monkeypatch):
     ui.tick()
     assert "#2 final.zip" in ui.detail
     calls.append("ready")
-    for _ in range(2):
+    for size in ("1600x900", "1280x720"):
+        if size != ui.form["size"]:
+            ui.navigate("settings")
+            ui.pick("size", size)
+            ui.form["engine_enabled"] = False
+            ui.save()
+            ui.navigate("practice")
+            assert ui.form["size"] == size
         ui.launch()
         future = ui.loading
         ui.launch()
         assert future is ui.loading
         future.result()
         ui.tick()
-        assert ui.page == "practice" and ui.slots == saved and not ui.error
+        assert ui.page == "practice" and ui.slots == saved and not ui.error and not ui.practice_gl
         assert pygame.display.get_window_size() == (1280, 800)
     assert calls == ["ready", 2, 2]
+    assert preferences.read()["size"] == "1280x720"
+
+
+def test_shared_window_size(ui):
+    ui.navigate("settings")
+    for i, size in enumerate(preferences.SIZES):
+        ui.draw()
+        ui.mouse = (330 + i * (444 // len(preferences.SIZES)), 425)
+        ui.event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1))
+        assert ui.form["size"] == size
+    ui.save()
+    assert preferences.read()["size"] == preferences.SIZES[-1]
+    for page in ("drive", "demo", "practice", "settings"):
+        ui.navigate(page)
+        ui.draw()
+        assert ui.form["size"] == preferences.SIZES[-1]
+        if page == "drive":
+            assert not any(rect.collidepoint(330, 425) for rect, _ in ui.buttons)

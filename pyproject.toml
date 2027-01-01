@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "racing"
-version = "0.6.0"
+version = "0.7.0"
 description = "2D racing car simulator and RL agent"
 requires-python = ">=3.11"
 dependencies = ["numpy", "pygame>=2.5,<3", "gymnasium>=1.0,<2"]
@@ -14,6 +14,7 @@ ApexRL = "racing.launcher.app:main"
 
 [project.optional-dependencies]
 dev = ["pytest"]
+opengl = ["opencv-python-headless>=4.10,<6"]
 visual = ["opencv-python-headless>=4.10,<6"]
 rl = ["torch>=2.6", "stable-baselines3>=2.4,<3", "tensorboard"]
 

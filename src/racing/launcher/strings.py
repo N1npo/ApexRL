@@ -5,6 +5,7 @@ LABELS = {
     "driver": ("Водитель", "Driver"),
     "add_agent": ("+ Агент", "+ Agent"),
     "add_driver": ("+ Водитель", "+ Driver"),
+    "practice_gl": ("OpenGL (эксперимент)", "OpenGL (experimental)"),
     "grid_start": ("Начать заезд", "Start practice"),
     "grid_help": ("2–4 машины  ·  1–4 камера  ·  Enter рестарт", "2–4 cars  ·  1–4 camera  ·  Enter restart"),
     "grid_diff": ("Настройки различаются", "Different settings"),

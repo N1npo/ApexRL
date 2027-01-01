@@ -95,6 +95,7 @@ class Launcher(View):
             self.settings, track="technical", speed="1", device="auto", steps=steps, name=self.new_name()
         )
         self.form.update(new_track="technical", demo_track="technical", resume_track="technical")
+        self.practice_gl = False
         self.pad_next = 0
         self.pad_online = False
         self.track_source = None
@@ -294,6 +295,7 @@ class Launcher(View):
             if practice:
                 from racing.render.practice import drive_grid
 
+                args.practice_gl, self.practice_gl = self.practice_gl, False
                 drive_grid(screen, args, dpi.ui_scale(), self.form["fullscreen"], demo, self.slots, self.setups)
             elif demo:
                 watch, options, run = demo
@@ -672,8 +674,12 @@ class Launcher(View):
                 self.button((290, y, 180, 41), t("add_driver"), lambda: self.change_slot(n, None))
         self.field(493, "practice_track", TRACKS, label="track")
         self.field(547, "time_of_day", preferences.TIMES)
-        self.text(t("grid_help"), 68, 614, 16, DIM)
+        self.text(t("size"), 68, 619, color=DIM)
+        self.text(self.form["size"], 300, 619)
+        self.text(t("grid_help"), 68, 709, 16, DIM)
         self.button((66, 646, 280, 50), t("grid_start"), self.launch if self.setups else None, primary=True)
+        self.button((358, 646, 380, 50), t("practice_gl") + ("  [x]" if self.practice_gl else "  [ ]"),
+                    lambda: setattr(self, "practice_gl", not self.practice_gl), selected=self.practice_gl)
         if self.grid_error and not self.error:
             self.text(self.grid_error, 65, 747, 17, "#ff9999", width=1170)
         diff = roster.differences(self.setups, self.form["practice_track"])
@@ -765,7 +771,11 @@ class Launcher(View):
                     self.switch(582, "engine_enabled", 1150)
                     for key, y in zip(VOLUMES, (647, 689)):
                         self.volume_slider(key, y)
-            self.field(404, "size", preferences.SIZES)
+            if self.page == "settings":
+                self.field(404, "size", preferences.SIZES)
+            else:
+                self.text(t("size"), 68, 425, color=DIM)
+                self.text(self.form["size"], 300, 425)
             self.text(t("fullscreen"), 68, 485)
             self.switch(464)
             if self.page == "drive":
